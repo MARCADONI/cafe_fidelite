@@ -1,0 +1,10 @@
+services:
+  nginx:
+    ports: !override
+      - "80:80"
+
+  app:
+    restart: unless-stopped
+
+  db:
+    restart: unless-stopped
