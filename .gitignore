@@ -289,3 +289,13 @@ migration_data/
 # Autoriser le fichier de configuration exemple
 !.env.example
 docker-compose.demo.yml
+
+# Secrets et sauvegardes AWS
+*.pem
+*.dump
+*.dump.tmp
+backups/
+secrets/
+.env
+.env.*
+!.env.example
