@@ -221,3 +221,131 @@ ChatGPT a contribué à la rédaction et à la révision de README.md, docs/conc
 Le travail a été organisé par étapes, avec des propositions de l'IA, leur adaptation au code existant et l'exécution des commandes par l'équipe. Les sorties de tests et les messages d'erreur ont servi à orienter les corrections. Certaines propositions ont nécessité des ajustements, notamment pour les noms de champs, la configuration des dépendances et les identifiants PostgreSQL. Une proposition de commande ou un résultat attendu ne constitue pas une preuve de réussite.
 
 L'équipe demeure responsable des décisions retenues, de la compréhension du code, de la protection des données et de la validation du produit livré. Les résultats non encore observés ne sont pas présentés comme validés. L'IA ne remplace ni les vérifications techniques ni la compréhension des concepts du cours.
+
+# Utilisation de l'intelligence artificielle — Devoir 4
+
+## 1. Contexte
+
+Dans le cadre du devoir 4 du cours 8INF228 — Adaptation et qualité des applications, nous avons utilisé ChatGPT d'OpenAI comme outil d'assistance au déploiement de Café Fidélité sur Amazon Web Services.
+
+L'intelligence artificielle a principalement été utilisée pour accompagner la configuration de l'infrastructure, la préparation de l'environnement de production, l'automatisation, la sécurité et la documentation technique.
+
+## 2. Analyse des exigences
+
+ChatGPT a été utilisé pour analyser les consignes du devoir 4 et organiser les travaux autour des exigences A1 à A9.
+
+Cette assistance a permis de structurer les différentes étapes du déploiement et d'identifier les vérifications nécessaires avant la remise.
+
+## 3. Assistance à la configuration AWS
+
+L'intelligence artificielle a fourni des explications et des instructions concernant :
+
+- La configuration du compte AWS.
+- La gestion des utilisateurs IAM.
+- La création d'une instance EC2.
+- La configuration des groupes de sécurité.
+- La connexion SSH au serveur.
+- La gestion des crédits et des budgets AWS.
+
+Les opérations dans la console AWS sont réalisées par les membres de l'équipe.
+
+## 4. Assistance à la préparation du serveur
+
+ChatGPT a proposé des commandes Linux pour :
+
+- Installer Docker Engine.
+- Installer Docker Compose.
+- Installer Git.
+- Configurer un espace swap.
+- Activer Docker au démarrage.
+- Configurer l'authentification SSH vers GitHub.
+- Récupérer le code source du projet.
+
+## 5. Assistance au déploiement
+
+L'intelligence artificielle a participé à la préparation du fichier compose.prod.yaml et à la configuration des variables d'environnement.
+
+Les principales recommandations concernent :
+
+- La conservation du fichier Docker Compose de la V3.
+- L'exposition publique du proxy Nginx.
+- L'isolation de PostgreSQL et de Gunicorn.
+- La configuration des politiques de redémarrage.
+- La génération de secrets de production.
+- La vérification de la disponibilité de l'application.
+
+## 6. Assistance à la sécurité
+
+ChatGPT a proposé des mesures permettant de distinguer les environnements de développement et de production.
+
+Ces mesures comprennent la protection du fichier .env, le remplacement des mots de passe publics de démonstration, la restriction des accès réseau et la protection des sauvegardes.
+
+L'intelligence artificielle a également contribué à identifier les limites de sécurité liées à l'utilisation du protocole HTTP sans chiffrement TLS.
+
+## 7. Assistance à l'automatisation
+
+ChatGPT a généré des propositions de scripts Bash pour automatiser les opérations suivantes :
+
+- Installation des dépendances du serveur.
+- Construction et démarrage des conteneurs.
+- Sauvegarde de la base PostgreSQL.
+- Restauration dans une base distincte.
+
+Les scripts proposés sont intégrés au dossier infra après vérification par l'équipe.
+
+## 8. Assistance aux vérifications
+
+L'intelligence artificielle a proposé des procédures permettant de vérifier :
+
+- L'accessibilité de l'application.
+- L'état des conteneurs.
+- La configuration Django de production.
+- Les politiques de redémarrage.
+- La persistance des données.
+- La sauvegarde et la restauration PostgreSQL.
+- Les règles de sécurité AWS.
+- Le suivi des crédits.
+
+Les résultats doivent provenir des commandes réellement exécutées et des observations effectuées dans la console AWS.
+
+## 9. Assistance à la documentation
+
+ChatGPT a contribué à la rédaction et à la structuration des documents suivants :
+
+- README.md.
+- docs/deploiement.md.
+- docs/conception.md.
+- Les ADR 0015 à 0021.
+- La présente déclaration d'utilisation de l'intelligence artificielle.
+
+L'intelligence artificielle a également proposé un diagramme de déploiement représentant les différents composants de l'infrastructure AWS.
+
+## 10. Décisions architecturales
+
+L'intelligence artificielle a accompagné la réflexion concernant :
+
+- L'utilisation d'une seule instance EC2.
+- La construction des images directement sur le serveur.
+- L'utilisation d'une surcharge Docker Compose.
+- La gestion des secrets de production.
+- Le redémarrage automatique.
+- La stratégie de sauvegarde et de restauration.
+- Le report du nom de domaine et du HTTPS.
+
+Ces propositions ont servi de support aux décisions techniques du projet.
+
+## 11. Limites et responsabilité
+
+Les réponses générées par l'intelligence artificielle peuvent contenir des erreurs ou des instructions nécessitant une adaptation à l'environnement réel.
+
+Les membres de l'équipe demeurent responsables de la compréhension du code, de l'exécution des commandes, de la vérification des configurations et de la validation des résultats.
+
+Les captures d'écran et les preuves de fonctionnement doivent correspondre à des observations réelles.
+
+L'intelligence artificielle ne remplace pas les vérifications techniques effectuées sur l'infrastructure AWS.
+
+## 12. Conclusion
+
+L'utilisation de ChatGPT a permis de structurer la démarche de déploiement, de proposer des solutions techniques et de faciliter la rédaction de la documentation.
+
+L'objectif de cette utilisation est d'accompagner la réalisation du devoir tout en permettant aux membres de l'équipe de comprendre les décisions architecturales et les mécanismes de déploiement utilisés.

@@ -274,3 +274,141 @@ Projet réalisé dans le cadre du cours 8INF228 — Adaptation et qualité des a
 Université du Québec à Chicoutimi.
 Version
 Café Fidélité — V3.
+
+
+## Version 4 — Déploiement sur AWS
+
+### Présentation
+
+Café Fidélité V4 représente le déploiement sur Internet du système de fidélité développé lors des trois premiers devoirs du cours 8INF228 — Adaptation et qualité des applications.
+
+Cette version conserve les fonctionnalités métier de la V3 et introduit un environnement de production hébergé sur Amazon Web Services.
+
+### Application en ligne
+
+**URL de production :** http://[IP_PUBLIQUE]
+
+**Endpoint de santé :** http://[IP_PUBLIQUE]/health/
+
+**Version cible :** v4.0.0
+
+### Infrastructure de production
+
+| Composant | Technologie |
+|---|---|
+| Hébergement | Amazon EC2 |
+| Région AWS | us-east-2 — Ohio |
+| Système d'exploitation | Ubuntu Server |
+| Conteneurisation | Docker |
+| Orchestration | Docker Compose |
+| Application | Python / Django |
+| Serveur WSGI | Gunicorn |
+| Proxy inverse | Nginx |
+| Base de données | PostgreSQL 17.6 |
+| Persistance | Volume Docker postgres_data |
+| Configuration | Variables d'environnement |
+
+### Évolutions de la version 4
+
+- Déploiement de l'application sur une instance Amazon EC2.
+- Configuration spécifique à l'environnement de production.
+- Isolation réseau des services internes.
+- Gestion des secrets de production.
+- Sécurisation des comptes de correction.
+- Configuration du redémarrage automatique.
+- Procédures de sauvegarde et de restauration PostgreSQL.
+- Scripts d'automatisation.
+- Documentation du déploiement et de l'exploitation.
+- Suivi des coûts et des crédits AWS.
+
+### Démarrage en production
+
+Le fichier Docker Compose de la V3 est conservé. Un fichier supplémentaire permet d'adapter la configuration à AWS.
+
+```bash
+docker compose -f docker-compose.yml \
+  -f compose.prod.yaml up -d --build
+```
+
+Vérification des services :
+
+```bash
+docker compose -f docker-compose.yml \
+  -f compose.prod.yaml ps
+```
+
+Vérification de la disponibilité :
+
+```bash
+curl http://localhost/health/
+```
+
+Résultat attendu :
+
+```json
+{"status": "healthy"}
+```
+
+### Automatisation
+
+Les scripts du dossier infra permettent de simplifier les opérations de déploiement et de maintenance.
+
+| Script | Description |
+|---|---|
+| infra/bootstrap.sh | Installation des dépendances et de Docker |
+| infra/deploy.sh | Construction et démarrage de l'application |
+| infra/backup.sh | Sauvegarde PostgreSQL |
+| infra/restore.sh | Restauration dans une base distincte |
+
+### Comptes de correction
+
+Les comptes suivants sont réservés à la démonstration et à la correction.
+
+| Identifiant | Rôle | Périmètre |
+|---|---|---|
+| proprietaire_demo | Propriétaire | Toutes les succursales |
+| gerant_demo | Gérant | CAFE01 |
+| gerant2_demo | Gérant | CAFE02 |
+| barista_demo | Barista | CAFE01 et CAFE02 |
+
+Les mots de passe de production ne sont pas publiés dans le dépôt GitHub.
+
+Ils sont transmis exclusivement par courriel au professeur.
+
+Les anciens mots de passe de démonstration de la V3 ne doivent plus permettre de se connecter à l'environnement AWS.
+
+### Sécurité
+
+La configuration de production prévoit :
+
+- DEBUG désactivé.
+- Hôtes autorisés explicitement configurés.
+- Origines CSRF configurées.
+- Secrets distincts de ceux du développement.
+- Fichier .env exclu du dépôt Git.
+- Exposition publique du proxy Nginx uniquement.
+- Accès SSH restreint.
+- Base de données inaccessible directement depuis Internet.
+
+L'environnement pédagogique utilise des données fictives. Le HTTPS n'est pas activé dans cette version.
+
+### Documentation V4
+
+- [Guide de déploiement AWS](docs/deploiement.md)
+- [Document de conception](docs/conception.md)
+- [Décisions architecturales](docs/adr/)
+- [Preuves de déploiement](docs/preuves/)
+- [Scripts d'automatisation](infra/)
+- [Déclaration d'utilisation de l'intelligence artificielle](AI-USAGE.md)
+
+### Limites
+
+Le déploiement repose sur une seule instance EC2, sans réplication ni équilibrage de charge.
+
+L'adresse IPv4 publique peut changer après un arrêt suivi d'un démarrage de l'instance.
+
+Le nom de domaine et le HTTPS sont reportés.
+
+### État de validation
+
+Les résultats des vérifications A1 à A9 sont présentés dans le guide de déploiement.
