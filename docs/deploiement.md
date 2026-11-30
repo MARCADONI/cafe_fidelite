@@ -584,4 +584,36 @@ Les crédits disponibles et leur consommation doivent être consultés réguliè
 
 Aucune ressource supplémentaire payante ne doit être activée.
 
-##
+### A1 — Accessibilité publique
+
+URL : http://http:/3.145.128.50/
+
+L'application est accessible depuis un navigateur externe.
+
+L'endpoint /health/ retourne le statut healthy.
+
+![Application accessible](preuves/A1-01-application.png)
+
+![Verification de sante](preuves/A1-02-health.png)
+
+
+### A2 — Infrastructure EC2
+
+L'application est hebergee sur une seule instance
+Amazon EC2.
+
+- Region : us-east-2 (Ohio)
+- Type : t3.small
+- Systeme : Ubuntu Server 24.04 LTS
+- Architecture : x86_64
+- Memoire : 2 Gio
+- Processeurs : 2 vCPU
+- Stockage : 25 Gio gp3
+
+![Instance EC2](preuves/A2-01-instance-ec2.png)
+
+![Configuration](preuves/A2-02-configuration-instance.png)
+
+![Stockage EBS](preuves/A2-03-stockage-ebs.png)
+
+![Caracteristiques serveur](preuves/A2-04-caracteristiques-serveur.png)

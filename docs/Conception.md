@@ -239,3 +239,171 @@ La version 3 ne traite aucun paiement et ne fournit pas d'interface destinée au
 L'architecture est conçue pour une instance applicative locale, sans réplication ni équilibrage de charge.
 
 La construction Docker, la connexion PostgreSQL et les contrôles de santé des trois conteneurs ont été vérifiés. Les 94 tests SQLite ont réussi. Les principaux compteurs des données historiques concordent entre SQLite et PostgreSQL. La comparaison complète des données et des soldes PostgreSQL, les tests PostgreSQL, la persistance après redémarrage et les vérifications manuelles restent à confirmer.
+
+
+
+# Conception — Évolution vers la version 4
+
+## 1. Objectif
+
+La version 4 de Café Fidélité consiste à déployer sur Internet le système développé lors du devoir 3.
+
+Les fonctionnalités métier, les modèles de données, les services et les permissions multisites sont conservés.
+
+Cette version introduit principalement une évolution de l'infrastructure, de la configuration de production et des procédures d'exploitation.
+
+## 2. Architecture de déploiement
+
+Le système repose sur une instance Amazon EC2 hébergeant trois services orchestrés par Docker Compose.
+
+```mermaid
+flowchart TD
+    C1["Navigateur - Café Chicoutimi"]
+    C2["Navigateur - Café Jonquière"]
+    ADM["Administrateur"]
+
+    C1 --> INTERNET["Internet"]
+    C2 --> INTERNET
+
+    subgraph AWS["AWS - us-east-2"]
+        SG["Security Group<br/>HTTP 80 public<br/>SSH 22 restreint"]
+
+        subgraph EC2["Instance EC2 - Ubuntu"]
+            subgraph DOCKER["Docker Compose"]
+                NGINX["Nginx :80"]
+                APP["Django / Gunicorn :8000"]
+                DB["PostgreSQL :5432"]
+                VOL[("Volume postgres_data")]
+
+                NGINX -->|Réseau frontend| APP
+                APP -->|Réseau backend interne| DB
+                DB --- VOL
+            end
+            ENV["Fichier .env privé"]
+            ENV -.-> APP
+            ENV -.-> DB
+        end
+
+        SG --> NGINX
+    end
+
+    INTERNET -->|HTTP 80| SG
+    ADM -->|SSH 22| SG
+```
+
+Ce diagramme remplace le diagramme de déploiement local de la version 3 pour représenter l'environnement AWS.
+
+## 3. Responsabilités des composants
+
+| Composant | Responsabilité |
+|---|---|
+| Amazon EC2 | Hébergement de l'application |
+| Security Group | Filtrage des connexions entrantes |
+| Docker Compose | Orchestration des services |
+| Nginx | Réception et transmission des requêtes HTTP |
+| Gunicorn | Exécution de l'application Django |
+| Django | Logique métier, authentification et permissions |
+| PostgreSQL | Stockage relationnel des données |
+| Volume Docker | Persistance des données PostgreSQL |
+| Fichier .env | Configuration et secrets de production |
+| Scripts Bash | Installation, déploiement et exploitation |
+
+## 4. Cheminement d'une requête
+
+Lorsqu'un employé utilise l'application depuis une succursale :
+
+1. Le navigateur envoie une requête HTTP à l'adresse publique de l'instance EC2.
+2. Le groupe de sécurité AWS autorise la connexion sur le port 80.
+3. Nginx reçoit la requête.
+4. Nginx transmet la requête à Gunicorn sur le réseau Docker frontend.
+5. Django vérifie l'authentification et les permissions de l'utilisateur.
+6. Les services métier exécutent les opérations nécessaires.
+7. Django communique avec PostgreSQL sur le réseau backend.
+8. PostgreSQL lit ou enregistre les données.
+9. Django produit une réponse.
+10. Nginx transmet la réponse au navigateur.
+
+Les utilisateurs des deux succursales accèdent ainsi à une base de données centralisée.
+
+## 5. Sécurité
+
+La configuration de production repose sur les mesures suivantes :
+
+- Désactivation du mode DEBUG.
+- Restriction des hôtes autorisés.
+- Configuration des origines CSRF.
+- Génération de nouveaux secrets.
+- Isolation réseau de PostgreSQL et de Gunicorn.
+- Restriction de l'accès SSH.
+- Conservation du fichier .env hors du dépôt Git.
+- Remplacement des mots de passe publics de démonstration.
+- Conservation des permissions métier définies dans la V3.
+
+Le déploiement utilise actuellement HTTP. L'absence de chiffrement TLS constitue une limite de sécurité. Seules des données fictives et des identifiants dédiés à la correction doivent être utilisés.
+
+## 6. Disponibilité et persistance
+
+Docker est configuré pour démarrer avec le système d'exploitation.
+
+Les conteneurs utilisent la politique de redémarrage unless-stopped.
+
+Les données PostgreSQL sont conservées dans un volume Docker persistant.
+
+Cette architecture vise à permettre la reprise automatique du service après un redémarrage de l'instance EC2.
+
+Elle ne fournit toutefois pas de haute disponibilité en cas de défaillance complète de l'instance.
+
+## 7. Sauvegarde et restauration
+
+La stratégie repose sur les outils PostgreSQL pg_dump et pg_restore.
+
+Les sauvegardes sont conservées dans un répertoire privé, en dehors du dépôt Git.
+
+La restauration de validation est réalisée dans une base distincte de la base de production.
+
+Une copie externe sécurisée est recommandée afin de se protéger contre la perte complète du serveur.
+
+## 8. Déploiement et évolutivité
+
+La configuration Docker Compose de la V3 est conservée.
+
+Le fichier compose.prod.yaml adapte uniquement l'exposition réseau et les politiques de redémarrage.
+
+Les images sont construites sur le serveur EC2 à partir du code source récupéré depuis GitHub.
+
+Les mises à jour sont réalisées à partir de versions identifiées par des tags Git.
+
+Les migrations Django sont appliquées au démarrage du conteneur applicatif, conformément à la stratégie de la V3.
+
+## 9. Décisions architecturales V4
+
+| ADR | Sujet |
+|---|---|
+| 0015 | Infrastructure AWS EC2 |
+| 0016 | Construction des images sur le serveur |
+| 0017 | Exposition réseau et surcharge Docker Compose |
+| 0018 | Gestion des secrets et comptes de correction |
+| 0019 | Redémarrage automatique et migrations |
+| 0020 | Sauvegarde et restauration PostgreSQL |
+| 0021 | Adresse IP publique et report du HTTPS |
+
+Les décisions détaillées sont disponibles dans le répertoire [ADR](adr/).
+
+## 10. Limites
+
+- Une seule instance EC2.
+- Absence de réplication PostgreSQL.
+- Absence d'équilibrage de charge.
+- Absence de haute disponibilité.
+- Adresse IPv4 susceptible de changer après un arrêt suivi d'un démarrage.
+- Communications HTTP non chiffrées.
+- Création initiale des ressources AWS manuelle.
+- Dépendance aux crédits du plan gratuit AWS.
+
+Ces compromis correspondent au périmètre pédagogique du devoir 4.
+
+## 11. Documentation et validation
+
+La procédure complète d'installation, de configuration, de mise à jour et de maintenance est présentée dans le [guide de déploiement](deploiement.md).
+
+Les résultats des vérifications et les preuves des exigences A1 à A9 sont centralisés dans ce guide.
