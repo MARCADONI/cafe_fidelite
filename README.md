@@ -286,9 +286,9 @@ Cette version conserve les fonctionnalités métier de la V3 et introduit un env
 
 ### Application en ligne
 
-**URL de production :** http://[IP_PUBLIQUE]
+**URL de production :** http://3.145.128.50/
 
-**Endpoint de santé :** http://[IP_PUBLIQUE]/health/
+**Endpoint de santé :** http://3.145.128.50/health/
 
 **Version cible :** v4.0.0
 
