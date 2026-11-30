@@ -1,0 +1,587 @@
+# Guide de déploiement — Café Fidélité V4
+
+**Cours :** 8INF228 — Adaptation et qualité des applications  
+**Version cible :** v4.0.0  
+**Date :** 30 novembre 2026  
+**Dépôt :** https://github.com/MARCADONI/cafe_fidelite
+
+## 1. Introduction
+
+Ce document présente la procédure de déploiement de Café Fidélité sur Amazon Web Services (AWS).
+
+L'objectif du devoir 4 est de rendre accessible sur Internet l'application développée lors du devoir 3, tout en conservant ses fonctionnalités, son architecture conteneurisée et sa base de données PostgreSQL.
+
+Le déploiement repose sur une seule instance Amazon EC2 et utilise Docker Compose pour orchestrer les services Django, Gunicorn, Nginx et PostgreSQL.
+
+Aucune nouvelle fonctionnalité métier n'est prévue dans cette version.
+
+## 2. Infrastructure AWS
+
+### 2.1 Configuration de l'instance
+
+| Paramètre | Configuration |
+|---|---|
+| Fournisseur cloud | Amazon Web Services |
+| Service | Amazon EC2 |
+| Région | us-east-2 — Ohio |
+| Nombre d'instances prévu | 1 |
+| Nom | cafe-fidelite-v4 |
+| Type d'instance | t3.small — à confirmer |
+| Processeurs | 2 vCPU — à confirmer |
+| Mémoire vive observée | 1,9 Gio |
+| Système d'exploitation | Ubuntu Server 24.04 LTS — à confirmer |
+| Architecture | x86_64 — à confirmer |
+| Stockage prévu | 25 Gio gp3 — à confirmer |
+| Swap | 2 Gio |
+| Accès administratif | SSH |
+| Paire de clés | cafe-fidelite-v4-key — à confirmer |
+| Adresse publique | http://[IP_PUBLIQUE] |
+
+La région Ohio a été utilisée lors de la création de l'instance. La région Canada Centre était recommandée, mais n'était pas obligatoire.
+
+L'architecture ne nécessite ni base de données RDS ni équilibreur de charge.
+
+### 2.2 Création de l'instance
+
+Depuis la console AWS :
+
+1. Vérifier que le compte utilise le plan gratuit.
+2. Sélectionner la région us-east-2.
+3. Accéder au service EC2.
+4. Lancer une instance Ubuntu Server.
+5. Sélectionner un type d'instance admissible au plan gratuit.
+6. Créer une paire de clés SSH au format PEM.
+7. Activer l'attribution d'une adresse IPv4 publique.
+8. Configurer le groupe de sécurité.
+9. Configurer le volume EBS.
+10. Lancer l'instance.
+
+### 2.3 Groupe de sécurité
+
+Les règles entrantes cibles sont les suivantes :
+
+| Protocole | Port | Source | Justification |
+|---|---|---|---|
+| TCP / SSH | 22 | Adresse IP de l'administrateur /32 | Administration distante |
+| TCP / HTTP | 80 | 0.0.0.0/0 | Accès public à Nginx |
+
+Les ports 8000 et 5432 ne doivent jamais être exposés directement à Internet.
+
+Le port 443 n'est pas nécessaire pour la version HTTP obligatoire du devoir.
+
+Les règles réellement configurées seront vérifiées dans la section Vérification.
+
+### 2.4 Connexion SSH
+
+Depuis PowerShell sous Windows :
+
+```powershell
+ssh -i "$HOME\Downloads\cafe-fidelite-v4-key.pem" ubuntu@IP_PUBLIQUE
+```
+
+La clé privée doit être conservée dans un emplacement sécurisé, en dehors du dépôt GitHub.
+
+## 3. Préparation du serveur
+
+### 3.1 Mise à jour du système
+
+```bash
+sudo apt update
+sudo apt upgrade -y
+sudo apt install -y ca-certificates curl git openssl
+```
+
+### 3.2 Installation de Docker
+
+Ajouter la clé du dépôt officiel :
+
+```bash
+sudo install -m 0755 -d /etc/apt/keyrings
+
+sudo curl -fsSL \
+  https://download.docker.com/linux/ubuntu/gpg \
+  -o /etc/apt/keyrings/docker.asc
+
+sudo chmod a+r /etc/apt/keyrings/docker.asc
+```
+
+Configurer le dépôt :
+
+```bash
+sudo tee /etc/apt/sources.list.d/docker.sources <<EOF
+Types: deb
+URIs: https://download.docker.com/linux/ubuntu
+Suites: $(. /etc/os-release && echo "${UBUNTU_CODENAME:-$VERSION_CODENAME}")
+Components: stable
+Architectures: $(dpkg --print-architecture)
+Signed-By: /etc/apt/keyrings/docker.asc
+EOF
+```
+
+Installer Docker Engine et Docker Compose :
+
+```bash
+sudo apt update
+
+sudo apt install -y \
+  docker-ce \
+  docker-ce-cli \
+  containerd.io \
+  docker-buildx-plugin \
+  docker-compose-plugin
+```
+
+### 3.3 Démarrage automatique
+
+```bash
+sudo systemctl enable --now docker
+sudo systemctl enable --now containerd
+sudo usermod -aG docker "$USER"
+```
+
+Se déconnecter et se reconnecter afin d'appliquer les permissions.
+
+L'appartenance au groupe docker est réservée aux administrateurs du serveur, car elle confère des privilèges élevés.
+
+### 3.4 Vérification des installations
+
+```bash
+docker --version
+docker compose version
+git --version
+free -h
+```
+
+Versions observées sur le serveur :
+
+| Composant | Version |
+|---|---|
+| Docker Engine | 29.10.1 |
+| Docker Compose | v5.8.1 |
+| Git | 2.53.0 |
+
+### 3.5 Configuration du swap
+
+Un espace swap de 2 Gio permet de réduire les risques de manque de mémoire pendant la construction des images.
+
+Vérifier d'abord qu'aucun swap n'existe et que le disque dispose d'un espace suffisant.
+
+```bash
+swapon --show
+df -h /
+```
+
+Si nécessaire :
+
+```bash
+sudo fallocate -l 2G /swapfile
+sudo chmod 600 /swapfile
+sudo mkswap /swapfile
+sudo swapon /swapfile
+```
+
+Rendre la configuration persistante :
+
+```bash
+echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
+```
+
+Ne pas ajouter cette ligne une deuxième fois si elle existe déjà.
+
+## 4. Récupération du projet
+
+### 4.1 Authentification GitHub
+
+Une Deploy Key SSH en lecture seule permet au serveur de récupérer le dépôt privé sans utiliser les identifiants personnels d'un membre de l'équipe.
+
+```bash
+ssh-keygen -t ed25519 \
+  -C "cafe-fidelite-ec2" \
+  -f ~/.ssh/github_deploy
+```
+
+Ajouter uniquement le contenu de la clé publique `github_deploy.pub` dans les paramètres Deploy keys du dépôt GitHub.
+
+L'option Allow write access doit rester désactivée.
+
+Configurer le fichier `~/.ssh/config` :
+
+```text
+Host github.com
+    HostName github.com
+    User git
+    IdentityFile ~/.ssh/github_deploy
+    IdentitiesOnly yes
+```
+
+```bash
+chmod 600 ~/.ssh/config
+ssh -T git@github.com
+```
+
+Vérifier l'empreinte officielle du serveur GitHub lors de la première connexion.
+
+### 4.2 Clonage du dépôt
+
+Pour reproduire le déploiement après publication du tag final :
+
+```bash
+mkdir -p ~/applications
+cd ~/applications
+
+git clone git@github.com:MARCADONI/cafe_fidelite.git
+
+cd cafe_fidelite
+git checkout v4.0.0
+```
+
+Pendant le développement du devoir 4, la branche `devoir4` est utilisée.
+
+## 5. Configuration de production
+
+### 5.1 Fichier d'environnement
+
+Le fichier `.env` contient les paramètres propres au serveur de production.
+
+```bash
+umask 077
+cp -n .env.example .env
+chmod 600 .env
+```
+
+Il doit être ignoré par Git.
+
+```bash
+git check-ignore -v .env
+```
+
+### 5.2 Variables d'environnement
+
+| Variable | Valeur ou configuration de production |
+|---|---|
+| DJANGO_SETTINGS_MODULE | config.settings.production |
+| DJANGO_DEBUG | False |
+| DJANGO_SECRET_KEY | Nouvelle clé secrète aléatoire |
+| DJANGO_ALLOWED_HOSTS | localhost,127.0.0.1,IP_PUBLIQUE |
+| DJANGO_CSRF_TRUSTED_ORIGINS | http://IP_PUBLIQUE |
+| DJANGO_ADMIN_URL | admin/ |
+| DJANGO_LOG_LEVEL | INFO |
+| POSTGRES_DB | cafe_fidelite |
+| POSTGRES_USER | cafe_user |
+| POSTGRES_PASSWORD | Nouveau mot de passe aléatoire |
+| DATABASE_URL | postgresql://cafe_user:MOT_DE_PASSE@db:5432/cafe_fidelite |
+| CONN_MAX_AGE | 60 |
+| DJANGO_SECURE_SSL_REDIRECT | False |
+| DJANGO_SESSION_COOKIE_SECURE | False |
+| DJANGO_CSRF_COOKIE_SECURE | False |
+| DJANGO_SECURE_HSTS_SECONDS | 0 |
+| DJANGO_ACCOUNT_ALLOW_REGISTRATION | False |
+| DJANGO_ACCOUNT_EMAIL_VERIFICATION | none |
+| GUNICORN_WORKERS | 2 |
+
+Les valeurs secrètes sont générées directement sur le serveur. Elles doivent être différentes des valeurs d'exemple.
+
+La valeur de POSTGRES_PASSWORD doit correspondre au mot de passe utilisé dans DATABASE_URL.
+
+Les paramètres SSL sont désactivés pour le déploiement HTTP. Cette configuration ne chiffre pas les communications entre le navigateur et le serveur. Elle est réservée au contexte pédagogique et aux données fictives.
+
+## 6. Architecture Docker Compose
+
+Le fichier Docker Compose du devoir 3 est conservé.
+
+Un fichier supplémentaire, `compose.prod.yaml`, adapte la configuration à AWS :
+
+```yaml
+services:
+  nginx:
+    ports: !override
+      - "80:80"
+    restart: unless-stopped
+
+  app:
+    restart: unless-stopped
+
+  db:
+    restart: unless-stopped
+```
+
+Cette configuration permet :
+
+- L'exposition du proxy inverse sur le port 80.
+- La conservation des réseaux internes Docker.
+- L'isolation de PostgreSQL et de Gunicorn.
+- Le redémarrage automatique des conteneurs.
+- La conservation de la configuration locale du devoir 3.
+
+## 7. Démarrage de l'application
+
+Vérifier la configuration :
+
+```bash
+docker compose -f docker-compose.yml \
+  -f compose.prod.yaml config --quiet
+```
+
+Construire et démarrer les services :
+
+```bash
+docker compose -f docker-compose.yml \
+  -f compose.prod.yaml up -d --build
+```
+
+Afficher leur état :
+
+```bash
+docker compose -f docker-compose.yml \
+  -f compose.prod.yaml ps
+```
+
+Les trois services doivent être opérationnels :
+
+| Service | Technologie | Port |
+|---|---|---|
+| app | Django / Gunicorn | 8000 interne |
+| db | PostgreSQL 17.6 | 5432 interne |
+| nginx | Nginx 1.28.0 | 80 public |
+
+Vérifier la disponibilité :
+
+```bash
+curl -i http://localhost/health/
+```
+
+Résultat observé lors du premier déploiement :
+
+```text
+HTTP/1.1 200 OK
+```
+
+```json
+{"status": "healthy"}
+```
+
+L'application doit également être accessible depuis un navigateur externe à l'adresse publique de l'instance.
+
+## 8. Sécurisation des comptes
+
+Les comptes de démonstration du devoir 3 ne doivent pas conserver leurs anciens mots de passe en production.
+
+Les profils nécessaires à la correction sont :
+
+| Compte | Rôle |
+|---|---|
+| proprietaire_demo | Propriétaire |
+| gerant_demo | Gérant du premier café |
+| gerant2_demo | Gérant du deuxième café |
+| barista_demo | Barista |
+
+Avant l'initialisation des données, restreindre temporairement l'accès HTTP à l'adresse IP de l'administrateur.
+
+```bash
+alias dc='docker compose -f docker-compose.yml -f compose.prod.yaml'
+
+dc exec app python manage.py seed_demo_v3
+```
+
+Modifier immédiatement les mots de passe :
+
+```bash
+dc exec app python manage.py changepassword proprietaire_demo
+dc exec app python manage.py changepassword gerant_demo
+dc exec app python manage.py changepassword gerant2_demo
+dc exec app python manage.py changepassword barista_demo
+```
+
+Vérifier tous les autres comptes existants et désactiver ou sécuriser les comptes non nécessaires.
+
+Les mots de passe de correction sont communiqués uniquement par courriel au professeur.
+
+La commande d'initialisation ne doit pas être relancée après la sécurisation des comptes, car elle peut réinitialiser les mots de passe.
+
+## 9. Mise à jour de l'application
+
+Pour déployer une nouvelle version, par exemple v4.0.1, effectuer d'abord une sauvegarde de la base de données.
+
+```bash
+cd ~/applications/cafe_fidelite
+
+bash infra/backup.sh
+
+git fetch origin --tags
+git checkout v4.0.1
+
+bash infra/deploy.sh
+```
+
+Le tag v4.0.1 doit avoir été publié au préalable.
+
+Les migrations Django sont exécutées par le mécanisme de démarrage de l'application.
+
+Le volume PostgreSQL est conservé pendant la mise à jour.
+
+Ne jamais utiliser `docker compose down -v` pendant une mise à jour, car cette commande supprime les volumes associés au projet.
+
+En cas d'échec, consulter les journaux et vérifier la compatibilité des migrations avant de revenir à une version précédente.
+
+## 10. Exploitation et maintenance
+
+### 10.1 Consultation des journaux
+
+```bash
+alias dc='docker compose -f docker-compose.yml -f compose.prod.yaml'
+
+dc logs --tail=100 app
+dc logs --tail=100 db
+dc logs --tail=100 nginx
+```
+
+Suivi en temps réel :
+
+```bash
+dc logs -f app
+```
+
+### 10.2 Redémarrage des services
+
+```bash
+dc restart
+```
+
+### 10.3 Redémarrage complet du serveur
+
+```bash
+sudo reboot
+```
+
+Après reconnexion SSH :
+
+```bash
+cd ~/applications/cafe_fidelite
+
+docker compose -f docker-compose.yml \
+  -f compose.prod.yaml ps
+
+curl -i http://localhost/health/
+```
+
+Les conteneurs doivent revenir automatiquement sans exécuter manuellement la commande `up`.
+
+### 10.4 Persistance des données
+
+Les données PostgreSQL sont stockées dans un volume Docker nommé.
+
+```bash
+docker volume ls
+```
+
+Ce volume conserve les données lors des redémarrages et des reconstructions des conteneurs.
+
+La conservation des données doit être vérifiée en comparant les enregistrements avant et après le redémarrage.
+
+## 11. Sauvegarde et restauration
+
+### 11.1 Sauvegarde PostgreSQL
+
+```bash
+mkdir -p ~/backups
+chmod 700 ~/backups
+umask 077
+
+BACKUP="$HOME/backups/cafe_fidelite_$(date +%Y%m%d_%H%M%S).dump"
+
+dc exec -T db sh -c \
+  'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc' \
+  > "$BACKUP"
+```
+
+Vérifier la réussite de la commande et le contenu du fichier :
+
+```bash
+ls -lh "$BACKUP"
+
+dc exec -T db pg_restore --list < "$BACKUP"
+```
+
+### 11.2 Restauration dans une base distincte
+
+Créer une base temporaire qui ne contient aucune donnée de production active :
+
+```bash
+dc exec -T db sh -c \
+  'createdb -U "$POSTGRES_USER" cafe_fidelite_restore'
+```
+
+Restaurer la sauvegarde :
+
+```bash
+dc exec -T db sh -c '
+pg_restore --exit-on-error \
+  --no-owner \
+  --no-privileges \
+  -U "$POSTGRES_USER" \
+  -d cafe_fidelite_restore
+' < "$BACKUP"
+```
+
+Vérifier les tables :
+
+```bash
+dc exec -T db sh -c '
+psql -U "$POSTGRES_USER" \
+  -d cafe_fidelite_restore -c "\dt"
+'
+```
+
+Comparer les nombres d'enregistrements des tables de production et de restauration, en tenant compte des éventuelles écritures effectuées après la sauvegarde.
+
+La base de production n'est pas remplacée par cette procédure.
+
+### 11.3 Limites
+
+Les sauvegardes ne doivent jamais être publiées sur GitHub.
+
+Une copie sécurisée hors du serveur EC2 est recommandée pour se protéger contre la perte complète de l'instance.
+
+## 12. Automatisation
+
+Les scripts Bash du dossier `infra/` permettent de reproduire les opérations courantes.
+
+| Script | Fonction |
+|---|---|
+| bootstrap.sh | Installation de Docker et des dépendances |
+| deploy.sh | Construction et démarrage de l'application |
+| backup.sh | Sauvegarde PostgreSQL |
+| restore.sh | Restauration dans une base distincte |
+
+Exemples :
+
+```bash
+bash infra/bootstrap.sh
+bash infra/deploy.sh
+bash infra/backup.sh
+bash infra/restore.sh /chemin/vers/sauvegarde.dump
+```
+
+La création initiale des ressources AWS est réalisée manuellement depuis la console. Les scripts automatisent la préparation du serveur et les opérations applicatives.
+
+## 13. Gestion des coûts AWS
+
+Le projet doit fonctionner sans dépense réelle, conformément aux exigences du devoir.
+
+Un budget AWS avec notification par courriel doit être configuré.
+
+Les crédits disponibles et leur consommation doivent être consultés régulièrement dans Billing and Cost Management.
+
+| Indicateur | Valeur à relever |
+|---|---|
+| Plan AWS | [À confirmer] |
+| Budget configuré | [À confirmer] |
+| Alerte par courriel | [À confirmer] |
+| Crédits initiaux | [À compléter] |
+| Crédits restants | [À compléter] |
+| Consommation quotidienne | [À compléter] |
+| Dépenses réelles | [À vérifier] |
+
+Aucune ressource supplémentaire payante ne doit être activée.
+
+##
