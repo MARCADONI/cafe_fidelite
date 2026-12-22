@@ -155,7 +155,7 @@ Ces situations ont montré la nécessité de confronter les propositions de l'IA
 7. Assistance à la documentation
 ChatGPT a contribué à la préparation et à la mise à jour des documents suivants :
 - README.md.
-- docs/Conception.md.
+- docs/conception.md.
 - docs/migration.md.
 - Le document de rétrospective.
 - Les sept décisions d'architecture du dossier docs/ADR/.
@@ -333,6 +333,32 @@ L'intelligence artificielle a accompagné la réflexion concernant :
 - Le report du nom de domaine et du HTTPS.
 
 Ces propositions ont servi de support aux décisions techniques du projet.
+
+## Devoir 5 — refus argumentés
+
+### 1. HTTPS différé
+
+Nous avons refusé d'ajouter HTTPS dans cette livraison. Le devoir 5 ne rend pas HTTPS obligatoire, et l'architecture HTTP existante peut être conservée tant que les limites sont documentées.
+
+Nous conservons les paramètres Django configurables liés à SSL, aux cookies sécurisés et à HSTS. Cette décision ne prétend pas que HTTP assure les mêmes garanties qu'une configuration TLS.
+
+Raison du refus : éviter une modification d'infrastructure hors périmètre pendant la mise en place des promotions et de la montée en charge.
+
+### 2. Modification des hooks Python
+
+Nous avons refusé de modifier immédiatement la version Python utilisée par les hooks pre-commit.
+
+La configuration existante sera testée avant toute adaptation. Aucun échec réel démontrant une incompatibilité avec Python 3.14 n'a été constaté pendant cette préparation.
+
+Raison du refus : ne pas introduire une modification sans preuve de nécessité.
+
+### 3. Hook personnalisé de migrations
+
+Nous avons refusé un hook Git personnalisé pour empêcher toute modification des migrations.
+
+Nous préférons une vérification CI simple des migrations livrées dans l'étiquette `v4.0.0`. Cette vérification permettra de détecter toute suppression ou réécriture avant l'ajout des nouvelles migrations de la V5.
+
+Raison du refus : privilégier une règle vérifiable en continu avec une portée claire, sans mécanisme local susceptible d'être contourné ou mal configuré.
 
 ## 11. Limites et responsabilité
 

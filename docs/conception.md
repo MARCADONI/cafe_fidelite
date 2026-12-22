@@ -407,3 +407,54 @@ Ces compromis correspondent au périmètre pédagogique du devoir 4.
 La procédure complète d'installation, de configuration, de mise à jour et de maintenance est présentée dans le [guide de déploiement](deploiement.md).
 
 Les résultats des vérifications et les preuves des exigences A1 à A9 sont centralisés dans ce guide.
+
+# Conception — Préparation de la version 5
+
+## 1. Promotion
+
+Une promotion est une règle commerciale qui augmente uniquement le nombre d'étampes attribuées à un achat payant. Elle ne remplace ni le seuil de fidélité ni la gestion des récompenses existantes.
+
+Les promotions appartiennent à une succursale ou à l'ensemble du réseau. Une promotion peut être définie sur une période ou être récurrente pour un jour de la semaine.
+
+## 2. Modèle prévu
+
+Le modèle de données futur devra conserver séparément :
+
+- l'identité et la portée de la promotion;
+- les dates ou la récurrence;
+- le multiplicateur ou le nombre d'étampes;
+- l'état actif ou terminé;
+- les utilisateurs ayant créé ou terminé la promotion;
+- les effets historiques de chaque achat.
+
+`Achat` devra conserver une référence optionnelle vers la promotion retenue, ainsi que le multiplicateur appliqué et les étampes bonus attribuées. Ces informations doivent rester inchangées lors d'une modification ou d'une terminaison ultérieure.
+
+## 3. Règle de calcul
+
+Le calcul restera dans la couche services, principalement à partir de `enregistrer_achat_payant`.
+
+Lors d'un achat payant :
+
+1. Déterminer la dette d'étampes et le seuil de fidélité applicables.
+2. Sélectionner une seule promotion applicable à la succursale et à la date.
+3. Ajouter les étampes normales ou promotionnelles selon la règle validée.
+4. Convertir les étampes en récompenses avec le seuil historique applicable.
+5. Conserver l'achat, les mouvements de fidélité et la référence promotionnelle dans une même transaction atomique.
+
+Les promotions ne s'empilent pas. Celle offrant le plus d'étampes est prioritaire; la promotion locale l'emporte en cas d'égalité avec une promotion globale.
+
+## 4. Annulations et dettes
+
+L'annulation d'un achat promotionnel doit inverser les effets historiques de cet achat.
+
+Si une récompense générée est encore disponible, elle pourra être retirée selon le mécanisme actuel.
+
+Si une récompense générée a déjà été utilisée, l'annulation devra conserver cette consommation et appliquer la dette d'étampes existante.
+
+La carte prépayée et la récompense utilisée ne donnent pas d'étampes promotionnelles.
+
+## 5. Rapports
+
+Les rapports comptabiliseront uniquement les étampes bonus nettes attribuées par des achats non annulés.
+
+Une estimation pourra indiquer combien de cafés gratuits ces étampes auraient pu produire selon les seuils historiques. Cette estimation ne permettra pas d'affirmer qu'une promotion a précisément financé une récompense particulière.
