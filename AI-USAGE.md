@@ -360,6 +360,113 @@ Nous préférons une vérification CI simple des migrations livrées dans l'éti
 
 Raison du refus : privilégier une règle vérifiable en continu avec une portée claire, sans mécanisme local susceptible d'être contourné ou mal configuré.
 
+## Revue du code généré pour les promotions
+
+### Fichiers examinés
+
+La revue préalable a porté sur les modifications réelles de `cafe_fidelite/loyalty/models.py`, `cafe_fidelite/loyalty/services_promotions.py`, `cafe_fidelite/loyalty/migrations/0017_achat_etampes_bonus_achat_etampes_total_attribuees_and_more.py` et les tests ajoutés dans `cafe_fidelite/loyalty/tests.py`. Les migrations livrées ont été comparées à l'étiquette Git `v4.0.0`.
+
+Les extraits suivants ont été considérés comme pertinents : le modèle `Promotion`, ses contraintes Django, les champs promotionnels de `Achat`, la fonction de sélection déterministe, la migration historique des achats traçables et les classes de tests de sélection.
+
+### Critères de revue
+
+La revue a utilisé les principes SOLID, la séparation des responsabilités, la cohérence des règles métier, l'intégrité des données, la sécurité côté serveur, la maintenabilité, l'absence de duplication et la couverture des cas de validité, de priorité et d'annulation.
+
+### Défauts identifiés
+
+Le défaut principal était que `Promotion.clean()` refusait toute date de début passée, même lors de la modification d'une promotion déjà active. Cette règle empêchait une modification légitime.
+
+La revue a également vérifié que les anciennes transactions non traçables ne recevaient pas de promotion ni d'étampes bonus inventées. Elle a confirmé que les bonus historiques restent égaux à zéro pour ces transactions et que les achats payants historiques sont initialisés à partir des champs réellement enregistrés.
+
+Les tests ont permis de trouver une erreur dans les tests eux-mêmes : ils tentaient de supprimer des promotions référencées par des achats. Comme le modèle utilise `PROTECT`, les promotions doivent être terminées et conservées. Les tests ont été corrigés en conséquence.
+
+### Corrections réalisées
+
+- La validation distingue maintenant la création et la modification.
+- Une création peut commencer aujourd'hui ou dans le futur dans le fuseau America/Toronto.
+- Une création dont la date de début précède aujourd'hui est refusée.
+- La date de début initiale ne peut pas être modifiée.
+- Les modifications d'une promotion active restent autorisées.
+- Les dates de fin naïves sont refusées.
+- Les terminaison futures sont refusées; une terminaison effective doit être immédiate.
+- Les opérations de création, modification et terminaison utilisent `full_clean()` avant l'enregistrement.
+- Les contraintes SQL supplémentaires couvrent les jours de semaine, les noms non vides et la cohérence de la terminaison.
+
+### Refus de redéfinir save()
+
+Nous conservons la méthode `save()` sans redéfinition. Cette séparation évite les effets implicites lors des créations en administration, migrations ou scripts, et impose les règles dans les services de gestion. Les contraintes de base de données restent comme deuxième niveau de protection.
+
+### Résultats vérifiés
+
+- 123 tests réussis avec SQLite avant l'intégration complète.
+- 37 tests ciblés promotionnels/achats réussis après intégration.
+- 147 tests réussis avec SQLite après intégration.
+- `python manage.py check` : aucune erreur.
+- `makemigrations --check --dry-run` : aucune migration manquante.
+- Les migrations livrées dans l'étiquette `v4.0.0` sont restées inchangées.
+
+### Interface de gestion des promotions
+
+L'agent a ajouté les formulaires, vues, routes et templates de gestion des promotions sans modifier les mécanismes d'achat ou les rapports.
+
+Les contrôles d'accès ont été répartis entre les vues et les services. Les gérants sont limités à leurs succursales autorisées; les propriétaires peuvent gérer les promotions locales et globales; les baristas peuvent consulter la liste.
+
+Les tests d'interface ont vérifié les créations, modifications, terminaisons, accès anonymes, protections POST/CSRF et affichage historique des effets.
+
+Les résultats vérifiés sont : 52 tests promotionnels ciblés réussis et 162 tests complets réussis avec SQLite. Django check réussit et aucune migration supplémentaire n'est nécessaire.
+
+### Rapports promotionnels
+
+La phase de rapports a étendu `rapports.py` avec une fonction séparée qui calcule les achats par promotion, exclut les transactions annulées et additionne les effets historiques des bonus.
+
+La formule d'estimation additionne les fractions `etampes_bonus / seuil_historique` sans arrondi intermédiaire. Elle ne lit pas la promotion courante pour recalculer les bonus.
+
+Les vues réutilisent les mécanismes de rapport et de permissions existants. Les gérants ne peuvent pas substituer une autre succursale dans les paramètres GET, les propriétaires peuvent consulter le réseau ou une succursale, et les baristas sont refusés.
+
+Les vérifications finales incluent les tests ciblés du rapport, la suite complète, Django check, `makemigrations --check --dry-run` et la comparaison des migrations avec `v4.0.0`.
+
+### Préparation PostgreSQL et V5
+
+L'agent a préparé une configuration Django PostgreSQL de test distincte de SQLite, une configuration CI PostgreSQL, une composition Docker V5 sans base locale, une procédure de migrations centralisées et des ADR d'infrastructure.
+
+Le 22 décembre 2026, Docker Desktop était disponible. Un conteneur PostgreSQL `postgres:17.6-bookworm` dédié aux tests a été créé sous le nom `cafe-fidelite-v5-pg-test`, avec une base distincte et le port `127.0.0.1:55432`. Son volume dédié est `cafe-fidelite-v5-test-data`. Aucun conteneur, volume ou jeu de données V4 préexistant n'a été supprimé ni modifié.
+
+Le backend a été vérifié explicitement avant les tests (`connection.vendor == "postgresql"`), et Django a confirmé la connexion à la base de test. Les migrations ont été appliquées à cette base; aucun accès à une base de production ou AWS n'a été tenté.
+
+La première exécution PostgreSQL a révélé un échec dans `PostgreSQLConcurrenceTests`: `reset_sequences = True` réinitialisait l'identifiant au début du test alors que les migrations avaient créé la succursale initiale. La réinitialisation non nécessaire a été retirée. Les sept tests PostgreSQL ciblés ont ensuite réussi, puis la suite entière a réussi.
+
+### Validation Docker, CI et healthcheck
+
+L'image `cafe-fidelite-v5-validation:local` a été reconstruite depuis le `Dockerfile` après les corrections de qualité. `collectstatic` a copié 138 fichiers et en a post-traité 412. Le contexte Docker exclut `.env`; aucun secret de production n'a été utilisé pour la construction.
+
+Le script `infra/migrate-v5.sh` a été exécuté dans un répertoire Compose temporaire, avec un `.env` factice et une base portant un identifiant unique dans le conteneur PostgreSQL dédié aux tests. Avant et après le démarrage de l'application avec `DJANGO_RUN_MIGRATIONS=0`, la table `django_migrations` était absente. Le script a ensuite appliqué les migrations, dont `loyalty.0017`, exactement une fois. La base temporaire, le répertoire et les conteneurs de validation créés pour cet essai ont été supprimés; les conteneurs et volumes préexistants ont été conservés. Aucun accès à AWS ou à une base de production n'a eu lieu.
+
+Une première invocation depuis le Bash de WSL ne pouvait pas joindre le daemon Docker Windows; le script a ensuite été exécuté avec Git Bash et le client Docker Desktop. Une première connexion PostgreSQL utilisait un mot de passe de test par défaut incorrect; le test a été relancé avec la configuration du conteneur PostgreSQL réservé aux tests, sans afficher ses valeurs.
+
+Dans ce même environnement isolé, `SESSION_ENGINE` utilisait le backend SQL et des fichiers statiques étaient présents dans l'image. Nginx a répondu HTTP 200 à `/health/` avec `Host: alb.test`, HTTP 200 à une ressource statique, et HTTP 400 à un hôte non autorisé. Après remplacement par une adresse de base inexistante réservée au test, `/health/` a répondu HTTP 503 via Nginx, sans exposer de détail de connexion. Le décorateur `transaction.non_atomic_requests` est présent et couvert par un test. Le nom DNS réel de l'ALB et le chiffrement TLS avec RDS restent à valider lors d'un déploiement autorisé.
+
+Lors de la préparation finale de la publication, Nginx a aussi été testé avec les Hosts `10.0.0.12`, `10.0.0.12:80` et `10.0.0.13:80`, représentatifs des adresses privées de cibles EC2: `/health/` a répondu HTTP 200. Un Host privé non autorisé (`10.0.0.99:80`) a répondu HTTP 400. Ces adresses sont fictives et le test a été exécuté localement dans l'environnement Docker isolé, avec une configuration factice et PostgreSQL de test; il ne constitue pas un test de l'ALB ou d'AWS. En conséquence, `DJANGO_ALLOWED_HOSTS` doit explicitement inclure les adresses privées réelles des deux EC2 et les noms publics utilisés par l'ALB, sans joker.
+
+Le contrôle YAML générique ne reconnaît pas le tag Docker Compose `!override` de `compose.prod.yaml`. Ce fichier est donc exclu uniquement de ce contrôle générique et les deux compositions sont validées dans CI avec `docker compose config --quiet`, en utilisant `.env.example` comme configuration factice. Cette validation a réussi localement dans un répertoire temporaire. Le workflow GitHub Actions lui-même n'a pas été exécuté.
+
+La première exécution de pre-commit a appliqué les corrections automatiques attendues et a relevé l'incompatibilité de son contrôle YAML générique avec `!override`. Après la validation Compose dédiée, tous les hooks ont réussi avec `pre-commit run --all-files`, y compris `django-upgrade` avec la configuration Python 3.14 inchangée, Ruff et djLint. `ruff check .` ne signale plus de constat. Aucun critère Ruff n'a été désactivé; la comparaison avec HEAD confirme que la configuration Ruff et les déclarations de dépendances n'ont pas changé.
+
+L'analyse initiale de `tests.py` comptait 610 constats Ruff; le même contrôle sur le fichier du tag `v4.0.0` en comptait 411. Ces 411 constats forment le socle hérité de V4; l'écart net de 199 se situe dans le fichier V5 étendu ou remanié. Ces comptages ne permettent pas d'affirmer que chaque constat supplémentaire est un défaut V5 distinct un-à-un, car des lignes historiques ont aussi changé. Les constats présents dans la version finale ont été corrigés afin que le contrôle complet passe.
+
+Les contrôles finaux ont vérifié le backend PostgreSQL (`connection.vendor == "postgresql"`), Django `check`, `makemigrations --check --dry-run`, la disponibilité du tag `v4.0.0` et l'identité des migrations V4 dans HEAD, l'index et l'arbre de travail. `.env` est ignoré et non suivi; aucun fichier PEM, dump, sauvegarde ou base locale n'est suivi. Le contrôle pre-commit de clés privées a réussi. Le workflow GitHub lui-même n'a pas été lancé.
+
+Pour la cohérence de `pyproject.toml` et `uv.lock`, une comparaison statique a confirmé le nom du projet, `requires-python` et l'ensemble des dépendances de production. `pyproject.toml` contient cependant deux déclarations identiques de `psycopg[binary]==3.2.10`, alors que le lockfile ne la liste qu'une fois. L'exécutable `uv` n'étant pas disponible, `uv lock --check` et `uv sync --locked` n'ont pas pu être exécutés; la validation par le résolveur uv reste donc à faire.
+
+La revue de publication a révélé que Compose V5 ne déclarait pas de référence d'image à distribuer, contrairement à l'ADR-0033. `compose.v5.yaml` accepte maintenant `DJANGO_IMAGE` (avec `cafe-fidelite-v5:local` comme valeur par défaut pour les validations locales), tout en conservant la construction locale. La configuration Compose V5 et le hook YAML ont été validés après cette correction. L'image locale `cafe-fidelite-v5:local` a été reconstruite; `collectstatic` a copié 138 fichiers et en a post-traité 412. La construction/publication vers un registre et le démarrage sur EC2 n'ont pas été effectués.
+
+`docs/deploiement.md` distingue maintenant l'état local vérifié des points B1 à B10 qui restent dépendants d'un déploiement AWS, d'un transfert de données V4 ou d'une vidéo de preuve.
+
+Résultats réels après les corrections :
+- PostgreSQL 17.6, base de test sur le port local 55432 : 190 tests réussis et 5 sous-tests réussis. Le backend a été vérifié avant l'exécution; les sept scénarios jusque-là ignorés sous SQLite, dont concurrence, contraintes et migration historique, ont été exécutés.
+- SQLite : 183 tests réussis, 7 tests PostgreSQL ignorés comme prévu et 5 sous-tests réussis.
+- Django check : aucune anomalie; `makemigrations --check --dry-run` : aucune migration manquante; Ruff et tous les hooks pre-commit : réussis.
+- Les deux suites affichent 55 avertissements Django concernant le dossier `staticfiles` absent dans l'environnement de test local; les tests passent. Les statiques ont été collectés et servies par l'image Docker.
+
 ## 11. Limites et responsabilité
 
 Les réponses générées par l'intelligence artificielle peuvent contenir des erreurs ou des instructions nécessitant une adaptation à l'environnement réel.

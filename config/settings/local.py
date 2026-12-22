@@ -1,7 +1,10 @@
-from .base import *  # noqa: F403
+from . import base
 from .base import INSTALLED_APPS
 from .base import MIDDLEWARE
 from .base import env
+from .utils import copy_settings
+
+copy_settings(globals(), base)
 
 # GENERAL
 # ------------------------------------------------------------------------------

@@ -1,0 +1,125 @@
+{% extends "base.html" %}
+
+{% block title %}Promotions{% endblock title %}
+
+{% block content %}
+<div class="container py-4">
+  <div class="d-flex flex-wrap justify-content-between align-items-center mb-3">
+    <h1 class="h3 mb-2 mb-md-0">Promotions</h1>
+    {% if peut_gerer %}
+      <a class="btn btn-primary" href="{% url 'loyalty:creer_promotion' %}">
+        Nouvelle promotion
+      </a>
+    {% endif %}
+  </div>
+
+  <form method="get" class="row g-2 mb-3">
+    <div class="col-md-4">
+      <label class="form-label" for="etat">État</label>
+      <select class="form-select" id="etat" name="etat">
+        <option value="">Tous les états</option>
+        <option value="planifiée" {% if etat == "planifiée" %}selected{% endif %}>Planifiée</option>
+        <option value="active" {% if etat == "active" %}selected{% endif %}>Active</option>
+        <option value="expirée" {% if etat == "expirée" %}selected{% endif %}>Expirée</option>
+        <option value="terminée" {% if etat == "terminée" %}selected{% endif %}>Terminée</option>
+      </select>
+    </div>
+    <div class="col-md-4">
+      <label class="form-label" for="succursale">Succursale</label>
+      <select class="form-select" id="succursale" name="succursale">
+        <option value="">Toutes les succursales autorisées</option>
+        {% for succursale in succursales %}
+          <option value="{{ succursale.pk }}" {% if succursale_id == succursale.pk|stringformat:"s" %}selected{% endif %}>
+            {{ succursale.nom }}
+          </option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="col-md-4 d-flex align-items-end">
+      <button type="submit" class="btn btn-outline-primary w-100">Filtrer</button>
+    </div>
+  </form>
+
+  {% if items %}
+    <div class="row g-3">
+      {% for item in items %}
+        {% with promotion=item.promotion %}
+          <div class="col-12 col-lg-6">
+            <div class="card shadow-sm h-100">
+              <div class="card-body">
+                <div class="d-flex justify-content-between gap-2">
+                  <h2 class="h5">{{ promotion.nom }}</h2>
+                  <span class="badge {% if item.etat == 'active' %}bg-success{% elif item.etat == 'terminée' %}bg-danger{% elif item.etat == 'expirée' %}bg-secondary{% else %}bg-warning text-dark{% endif %}">
+                    {{ item.etat|title }}
+                  </span>
+                </div>
+
+                <dl class="row mb-2">
+                  <dt class="col-sm-4">Type</dt>
+                  <dd class="col-sm-8">{{ promotion.get_type_promotion_display }}</dd>
+
+                  <dt class="col-sm-4">Portée</dt>
+                  <dd class="col-sm-8">
+                    {% if promotion.succursale %}
+                      {{ promotion.succursale.nom }}
+                    {% else %}
+                      Tout le réseau
+                    {% endif %}
+                  </dd>
+
+                  <dt class="col-sm-4">Étampes</dt>
+                  <dd class="col-sm-8">{{ promotion.nombre_etampes }} par achat payant</dd>
+
+                  <dt class="col-sm-4">Période</dt>
+                  <dd class="col-sm-8">
+                    Du {{ promotion.date_debut|date:"Y-m-d H:i" }}
+                    {% if promotion.date_fin %}
+                      au {{ promotion.date_fin|date:"Y-m-d H:i" }}
+                    {% else %}
+                      sans date de fin
+                    {% endif %}
+                  </dd>
+
+                  {% if promotion.type_promotion == "RECURRENTE" %}
+                    <dt class="col-sm-4">Jour récurrent</dt>
+                    <dd class="col-sm-8">{{ promotion.get_jour_semaine_display }}</dd>
+                    <dt class="col-sm-4">Aujourd'hui</dt>
+                    <dd class="col-sm-8">
+                      {% if item.applicable_aujourd_hui %}
+                        <span class="text-success">Applicable</span>
+                      {% else %}
+                        <span class="text-muted">Non applicable</span>
+                      {% endif %}
+                    </dd>
+                  {% endif %}
+                </dl>
+
+                {% if peut_gerer and not promotion.est_terminee %}
+                  {% if est_proprietaire or promotion.succursale_id %}
+                    <div class="d-flex flex-wrap gap-2">
+                      <a class="btn btn-sm btn-outline-primary"
+                         href="{% url 'loyalty:modifier_promotion' promotion.pk %}">
+                        Modifier
+                      </a>
+                      <form method="post"
+                            action="{% url 'loyalty:terminer_promotion' promotion.pk %}"
+                            onsubmit="return confirm('Terminer cette promotion maintenant ?');">
+                        {% csrf_token %}
+                        <button type="submit" class="btn btn-sm btn-outline-danger">
+                          Terminer
+                        </button>
+                      </form>
+                    </div>
+                  {% endif %}
+                {% endif %}
+              </div>
+            </div>
+          </div>
+        {% endwith %}
+      {% endfor %}
+    </div>
+  {% else %}
+    <div class="alert alert-info">Aucune promotion ne correspond aux filtres.</div>
+  {% endif %}
+</div>
+{% endblock content %}

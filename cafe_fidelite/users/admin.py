@@ -8,19 +8,16 @@ from .forms import UserAdminChangeForm
 from .forms import UserAdminCreationForm
 from .models import User
 
-
 if settings.DJANGO_ADMIN_FORCE_ALLAUTH:
-
     admin.autodiscover()
 
     admin.site.login = secure_admin_login(
-        admin.site.login
+        admin.site.login,
     )
 
 
 @admin.register(User)
 class UserAdmin(auth_admin.UserAdmin):
-
     form = UserAdminChangeForm
 
     add_form = UserAdminCreationForm

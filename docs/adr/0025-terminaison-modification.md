@@ -21,3 +21,9 @@ La modification doit éviter les modifications ambiguës ou silencieuses des ach
 - Il faut conserver un état actif, une date de terminaison et les valeurs historiques utilisées par les achats.
 - Les annulations restent applicables selon les effets enregistrés à l'origine.
 - Les tests doivent vérifier qu'une terminaison empêche les achats futurs tout en conservant les anciens achats.
+
+## Décisions complémentaires
+
+- Une promotion terminée est conservée dans la base de données.
+- Elle ne doit jamais être supprimée automatiquement lors de sa terminaison.
+- La terminaison peut être anticipée et son état doit être vérifié avant toute sélection.

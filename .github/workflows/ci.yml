@@ -24,11 +24,19 @@ jobs:
     steps:
       - name: Checkout Code Repository
         uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
 
       - name: Set up Python
         uses: actions/setup-python@v6
         with:
           python-version-file: '.python-version'
+      - name: Validate Docker Compose configurations
+        shell: bash
+        run: |
+          cp .env.example .env
+          docker compose -f docker-compose.yml -f compose.prod.yaml config --quiet
+          docker compose -f compose.v5.yaml config --quiet
       - name: Run pre-commit
         uses: pre-commit/action@v3.0.1
 
@@ -38,21 +46,32 @@ jobs:
 
     services:
       postgres:
-        image: postgres:17
+        image: postgres:17.6-bookworm
         ports:
           - 5432:5432
         env:
+          POSTGRES_DB: cafe_fidelite_test
+          POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
+        options: >-
+          --health-cmd "pg_isready -U postgres -d cafe_fidelite_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
 
     env:
       POSTGRES_USER: 'postgres'
       POSTGRES_PASSWORD: 'postgres'
       POSTGRES_HOST: 'localhost'
-      POSTGRES_DB: 'postgres'
+      POSTGRES_DB: 'cafe_fidelite_test'
+      TEST_DATABASE_URL: 'postgresql://postgres:postgres@127.0.0.1:5432/cafe_fidelite_test'
+      DJANGO_SECRET_KEY: 'ci-postgres-test-key-only'
 
     steps:
       - name: Checkout Code Repository
         uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
 
       - name: Install uv
         uses: astral-sh/setup-uv@v5
@@ -67,11 +86,24 @@ jobs:
       - name: Install dependencies
         run: uv sync --locked
 
+      - name: Verify PostgreSQL test backend
+        run: |
+          uv run python -c "import os; os.environ['DJANGO_SETTINGS_MODULE']='config.settings.postgres_test'; import django; django.setup(); from django.db import connection; connection.ensure_connection(); assert connection.vendor == 'postgresql', connection.vendor; print(f'Backend PostgreSQL confirmé: {connection.vendor}')"
+
       - name: Check DB Migrations
-        run: uv run python manage.py makemigrations --check
+        run: uv run python manage.py makemigrations --check --dry-run --settings=config.settings.postgres_test
+
+      - name: Verify V4 migrations unchanged
+        shell: bash
+        run: |
+          git fetch --tags --force
+          git rev-parse --verify refs/tags/v4.0.0
+          FILES=$(git ls-tree -r --name-only v4.0.0 |
+            grep -E '(^cafe_fidelite/.*/migrations/.*\.py$|^cafe_fidelite/contrib/sites/migrations/.*\.py$)')
+          git diff --exit-code v4.0.0 -- $FILES
 
       - name: Run DB Migrations
-        run: uv run python manage.py migrate
+        run: uv run python manage.py migrate --settings=config.settings.postgres_test --noinput
 
       - name: Test with pytest
-        run: uv run pytest
+        run: uv run pytest --ds=config.settings.postgres_test

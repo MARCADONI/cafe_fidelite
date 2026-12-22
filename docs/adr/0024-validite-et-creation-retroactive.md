@@ -24,3 +24,8 @@ Une modification ou une terminaison ne modifie pas les achats déjà enregistré
 - Les achats passés restent inchangés.
 - Une promotion modifiée peut avoir un comportement différent pour les prochains achats.
 - Les tests doivent prouver qu'une modification active ne recalcule aucun historique.
+
+## Décisions complémentaires
+
+- Les créations rétroactives sont refusées par validation du modèle et du service.
+- Les heures du fuseau America/Toronto déterminent si une création ou une période est rétroactive.

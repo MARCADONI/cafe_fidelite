@@ -29,3 +29,10 @@ Cette règle évite la double attribution d'étampes entre promotions. Elle donn
 - La trace de l'achat indique la promotion retenue.
 - Une promotion non retenue ne crée aucune étampe ni aucun mouvement.
 - Les tests doivent couvrir les égalités locales, globales et inter-promotions.
+
+## Décisions complémentaires
+
+- Les étampes normales et promotionnelles remboursent une dette existante avant d'alimenter la progression.
+- Toutes les étampes bonus utilisées pour rembourser une dette restent comptabilisées dans les statistiques promotionnelles.
+- Les étampes restantes après remboursement alimentent la progression normale du client.
+- Un identifiant stable déterministe départage les promotions ayant la même portée et le même nombre d'étampes.

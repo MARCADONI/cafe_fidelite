@@ -2,9 +2,12 @@
 With these settings, tests run faster.
 """
 
-from .base import *  # noqa: F403
+from . import base
 from .base import TEMPLATES
 from .base import env
+from .utils import copy_settings
+
+copy_settings(globals(), base)
 
 # GENERAL
 # ------------------------------------------------------------------------------

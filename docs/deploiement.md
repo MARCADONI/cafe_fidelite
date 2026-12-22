@@ -1,9 +1,11 @@
-# Guide de déploiement — Café Fidélité V4
+# Guide de déploiement — V4 historique et préparation V5
 
 **Cours :** 8INF228 — Adaptation et qualité des applications  
 **Version cible :** v4.0.0  
 **Date :** 30 novembre 2026  
 **Dépôt :** https://github.com/MARCADONI/cafe_fidelite
+
+> Les sections 1 à 13 documentent le déploiement historique V4 sur une instance EC2 avec PostgreSQL dans Docker. La préparation V5, qui remplace cette topologie, est décrite à la fin du document. La V5 n'a pas été déployée sur AWS dans cette intervention.
 
 ## 1. Introduction
 
@@ -617,3 +619,93 @@ Amazon EC2.
 ![Stockage EBS](preuves/A2-03-stockage-ebs.png)
 
 ![Caracteristiques serveur](preuves/A2-04-caracteristiques-serveur.png)
+
+# Préparation du déploiement V5
+
+## Architecture cible
+
+La V5 cible deux instances EC2 exécutant la même image applicative derrière un Application Load Balancer.
+
+RDS PostgreSQL remplace le conteneur PostgreSQL. Aucun conteneur PostgreSQL n'est lancé sur les instances V5.
+
+Le fichier Compose dédié est `compose.v5.yaml`.
+
+Cette architecture est préparée dans le dépôt et validée localement; aucune ressource AWS n'a été créée ni modifiée. Les ADR d'infrastructure 0030 à 0037 sont des propositions à confirmer par l'équipe.
+
+## Configuration des instances
+
+Chaque instance utilise:
+
+- `DJANGO_SETTINGS_MODULE=config.settings.production`;
+- `DATABASE_URL` vers RDS;
+- `DJANGO_POSTGRES_SSLMODE=require`;
+- la même `DJANGO_SECRET_KEY`;
+- la même image Docker référencée par `DJANGO_IMAGE`;
+- les noms publics utilisés par l'ALB et les adresses IP privées des deux cibles dans `DJANGO_ALLOWED_HOSTS`;
+- les fichiers statiques inclus dans l'image;
+- `DJANGO_RUN_MIGRATIONS=0`.
+
+Les sessions Django utilisent la base RDS partagée. Les caches locaux ne servent pas de source de données métier.
+
+Le registre et les identifiants de publication sont à choisir et configurer par l'équipe. Construire l'image une seule fois, la publier avec un tag immuable, puis configurer la même valeur `DJANGO_IMAGE` sur les deux instances.
+
+## Migrations centralisées
+
+Les migrations ne sont pas exécutées au démarrage des conteneurs V5.
+
+`infra/migrate-v5.sh` est la commande ponctuelle prévue pour exécuter les migrations sur la base externe. Elle doit être lancée avec une configuration d'environnement explicite et validée; ne jamais y fournir les secrets de production lors d'une validation locale.
+
+```bash
+bash infra/migrate-v5.sh
+```
+
+## Ordre de déploiement
+
+1. Sauvegarder RDS et vérifier la disponibilité de la sauvegarde.
+2. Construire et vérifier l'image commune aux deux instances.
+3. Exécuter `infra/migrate-v5.sh` une seule fois.
+4. Mettre à jour la première instance, vérifier son healthcheck et la remettre dans l'ALB.
+5. Répéter la mise à jour et la vérification pour la seconde instance.
+
+Ne pas arrêter ni supprimer les conteneurs ou volumes V4 lors des validations locales. La commande de migration V5 n'inclut ni `down` ni suppression de volume.
+
+## Mise à jour
+
+1. Sauvegarder RDS.
+2. Construire et vérifier l'image.
+3. Exécuter les migrations une seule fois.
+4. Mettre à jour la première instance.
+5. Vérifier `/health/`.
+6. Remettre la première instance dans l'ALB.
+7. Répéter pour la seconde instance.
+
+## Healthcheck
+
+`/health/` vérifie une requête SQL simple. Il retourne HTTP 200 avec une base disponible et HTTP 503 avec une base inaccessible.
+
+Le point de contrôle utilise `transaction.non_atomic_requests`. Nginx transmet l'en-tête `Host` reçu. Pour les sondes de santé, l'ALB transmet le Host formé à partir de l'adresse IP privée de la cible et du port; `DJANGO_ALLOWED_HOSTS` doit donc inclure explicitement les deux adresses IP privées des EC2, en plus des noms publics utilisés par l'ALB. Un test local isolé a répondu HTTP 200 avec des Hosts privés représentatifs et HTTP 400 avec une IP non autorisée; ces adresses de test ne sont pas celles d'instances AWS. Aucun joker `ALLOWED_HOSTS=["*"]` n'est requis. Le réglage de TLS des cookies et du proxy reste configurable; HTTP n'offre pas le chiffrement du trafic navigateur.
+
+## Vérifications et limites
+
+Les contrôles locaux effectués sur Docker et PostgreSQL de test, les résultats des tests et les limites associées sont consignés dans `AI-USAGE.md`. Les validations locales ne prouvent pas le fonctionnement de RDS, de l'ALB, des groupes de sécurité ou de la disponibilité multi-instance; ces points ne pourront être vérifiés qu'après un déploiement autorisé.
+
+### État des exigences B1 à B10
+
+| Exigence | État vérifié |
+|---|---|
+| B1 — Deux EC2 avec la même image, sans PostgreSQL local | `compose.v5.yaml` prépare les services applicatifs sans base locale; les deux EC2 n'ont pas été créées ni testées. |
+| B2 — ALB public | Non réalisé; aucune URL publique V5 n'est disponible. |
+| B3 — Healthcheck et continuité après panne d'une instance | `/health/` a été testé localement avec PostgreSQL disponible et indisponible; l'ALB et la continuité après arrêt d'une EC2 restent à tester. |
+| B4 — RDS privé et transfert sans perte | Aucun RDS ni transfert des données V4 n'a été réalisé; les comparaisons `balances` avant/après restent à faire. |
+| B5 — Groupes de sécurité en chaîne | Non configurés; aucune ressource AWS n'a été créée ou modifiée. |
+| B6 — Sessions et statiques sur deux instances | Le backend de session SQL et les fichiers statiques de l'image ont été vérifiés localement; la bascule réelle entre EC2 reste à tester. |
+| B7 — Migrations exécutées une seule fois | Le démarrage V5 n'applique pas les migrations et `infra/migrate-v5.sh` a été testé sur une base PostgreSQL isolée; aucune migration AWS n'a été exécutée. |
+| B8 — Sauvegardes et restauration RDS | Non réalisé; aucune sauvegarde ou restauration RDS n'a été effectuée. |
+| B9 — Aucun secret dans le dépôt | `.env` est ignoré et non suivi; le contrôle de clés privées passe. Les valeurs d'exemple sont fictives. |
+| B10 — Vidéo et preuve de continuité lors de l'arrêt d'une instance | Non réalisé; aucune vidéo ni démonstration de panne EC2 n'a été produite. |
+
+## Sauvegarde RDS
+
+Activer les sauvegardes automatisées RDS et une période de rétention adaptée au budget.
+
+Tester au moins une restauration ponctuelle dans une base temporaire, vérifier les soldes avec `balances`, puis supprimer immédiatement l'instance temporaire.

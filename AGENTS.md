@@ -111,6 +111,14 @@ Pour les tests métier ciblés :
 uv run python manage.py test cafe_fidelite.loyalty.tests --settings=config.settings.local
 ```
 
+Pour la suite PostgreSQL, configurer `TEST_DATABASE_URL` vers une base isolée réservée aux tests, puis exécuter :
+
+```bash
+uv run pytest --ds=config.settings.postgres_test
+```
+
+Cette configuration ne doit jamais pointer vers une base de production. La suite SQLite reste disponible avec `uv run pytest`.
+
 Règles :
 
 - Les tests existants doivent continuer de passer.
@@ -189,6 +197,8 @@ Ne jamais inventer une décision, une preuve, un résultat de test, une revue de
 
 ### Résultats de l'analyse initiale
 
+Les éléments ci-dessous décrivent l'état observé pendant l'analyse initiale de V4. Ils sont historiques et ne décrivent pas la configuration V5 actuelle.
+
 L'agent a identifié les éléments suivants :
 
 - La règle d'attribution des étampes est centralisée dans enregistrer_achat_payant.
@@ -196,6 +206,8 @@ L'agent a identifié les éléments suivants :
 - Les sessions Django utilisent par défaut la base de données.
 - Les migrations sont actuellement exécutées au démarrage des conteneurs applicatifs.
 - Les tests du pipeline semblent utiliser SQLite malgré la présence d'un service PostgreSQL.
+
+Depuis cette analyse, la CI est configurée pour PostgreSQL et les migrations V5 sont exécutées explicitement une seule fois par déploiement. La configuration V4 et le démarrage local restent documentés séparément.
 
 Nous avons décidé de conserver l'architecture métier existante et de privilégier une évolution progressive plutôt qu'une réécriture complète.
 

@@ -14,7 +14,9 @@ repos:
       - id: check-json
       - id: check-toml
       - id: check-xml
+      # Docker Compose !override is validated with the Compose CLI in CI.
       - id: check-yaml
+        exclude: '^compose\.prod\.yaml$'
       - id: debug-statements
       - id: check-builtin-literals
       - id: check-case-conflict

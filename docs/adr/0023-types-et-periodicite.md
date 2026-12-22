@@ -23,3 +23,9 @@ Les zones temporelles exactes autour des bornes doivent être vérifiées avec l
 - Les promotions ne sont pas cumulatibles.
 - Une modification future ne doit pas recalculer les achats déjà enregistrés.
 - Les tests doivent inclure la date de début, la date de fin, les jours récurrents et les opérations au voisinage des bornes.
+
+## Décisions complémentaires
+
+- Une promotion temporaire doit avoir une date de fin obligatoire.
+- Une promotion récurrente peut avoir une date de fin facultative.
+- Une promotion récurrente doit avoir un jour de la semaine obligatoire.

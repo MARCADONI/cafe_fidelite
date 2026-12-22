@@ -2,7 +2,6 @@ from django.core.exceptions import PermissionDenied
 
 from .models import Succursale
 
-
 ROLE_BARISTA = "Barista"
 ROLE_GERANT = "Gerant"
 ROLE_PROPRIETAIRE = "Proprietaire"
@@ -18,7 +17,7 @@ def est_proprietaire(utilisateur):
         and utilisateur.is_authenticated
         and utilisateur.is_active
         and utilisateur.groups.filter(
-            name=ROLE_PROPRIETAIRE
+            name=ROLE_PROPRIETAIRE,
         ).exists()
     )
 
@@ -33,7 +32,7 @@ def est_gerant(utilisateur):
         and utilisateur.is_authenticated
         and utilisateur.is_active
         and utilisateur.groups.filter(
-            name=ROLE_GERANT
+            name=ROLE_GERANT,
         ).exists()
     )
 
@@ -52,7 +51,7 @@ def est_employe(utilisateur):
                 ROLE_BARISTA,
                 ROLE_GERANT,
                 ROLE_PROPRIETAIRE,
-            ]
+            ],
         ).exists()
     )
 
@@ -68,7 +67,7 @@ def obtenir_succursales_autorisees(utilisateur):
 
     if est_proprietaire(utilisateur):
         return Succursale.objects.filter(
-            active=True
+            active=True,
         )
 
     succursales = Succursale.objects.filter(
@@ -87,7 +86,7 @@ def obtenir_succursales_autorisees(utilisateur):
 
 def verifier_acces_succursale(
     utilisateur,
-    succursale
+    succursale,
 ):
     """
     Verifie que l'utilisateur peut effectuer
@@ -95,22 +94,27 @@ def verifier_acces_succursale(
     """
 
     if not est_employe(utilisateur):
+        msg = "Utilisateur non autorise."
         raise PermissionDenied(
-            "Utilisateur non autorise."
+            msg,
         )
 
     if succursale is None:
+        msg = "Aucune succursale selectionnee."
         raise PermissionDenied(
-            "Aucune succursale selectionnee."
+            msg,
         )
 
-    if not obtenir_succursales_autorisees(
-        utilisateur
-    ).filter(pk=succursale.pk).exists():
-
+    if (
+        not obtenir_succursales_autorisees(
+            utilisateur,
+        )
+        .filter(pk=succursale.pk)
+        .exists()
+    ):
+        msg = "Vous ne pouvez pas acceder a cette succursale."
         raise PermissionDenied(
-            "Vous ne pouvez pas acceder "
-            "a cette succursale."
+            msg,
         )
 
     return succursale
@@ -118,7 +122,7 @@ def verifier_acces_succursale(
 
 def obtenir_succursale_active(
     utilisateur,
-    succursale_id=None
+    succursale_id=None,
 ):
     """
     Recupere la succursale selectionnee.
@@ -128,18 +132,18 @@ def obtenir_succursale_active(
     """
 
     succursales = obtenir_succursales_autorisees(
-        utilisateur
+        utilisateur,
     )
 
     if succursale_id is not None:
-
         succursale = succursales.filter(
-            pk=succursale_id
+            pk=succursale_id,
         ).first()
 
         if succursale is None:
+            msg = "Succursale non autorisee."
             raise PermissionDenied(
-                "Succursale non autorisee."
+                msg,
             )
 
         return succursale
@@ -147,34 +151,32 @@ def obtenir_succursale_active(
     if succursales.count() == 1:
         return succursales.first()
 
+    msg = "Veuillez selectionner une succursale autorisee."
     raise PermissionDenied(
-        "Veuillez selectionner une succursale "
-        "autorisee."
+        msg,
     )
 
 
 def verifier_permission_annulation(
     utilisateur,
-    succursale
+    succursale,
 ):
     """
     Autorise uniquement un gerant de la succursale
     ou un proprietaire a annuler une transaction.
     """
 
-    if not (
-        est_gerant(utilisateur)
-        or est_proprietaire(utilisateur)
-    ):
+    if not (est_gerant(utilisateur) or est_proprietaire(utilisateur)):
+        msg = "Seul un gerant ou un proprietaire peut annuler une transaction."
         raise PermissionDenied(
-            "Seul un gerant ou un proprietaire "
-            "peut annuler une transaction."
+            msg,
         )
 
     return verifier_acces_succursale(
         utilisateur,
-        succursale
+        succursale,
     )
+
 
 def obtenir_succursale_session(request):
     """
@@ -183,27 +185,23 @@ def obtenir_succursale_session(request):
     """
 
     succursale_id = request.session.get(
-        "succursale_active_id"
+        "succursale_active_id",
     )
 
     try:
-
         succursale = obtenir_succursale_active(
             request.user,
-            succursale_id
+            succursale_id,
         )
 
     except PermissionDenied:
-
         request.session.pop(
             "succursale_active_id",
-            None
+            None,
         )
 
         raise
 
-    request.session["succursale_active_id"] = (
-        succursale.pk
-    )
+    request.session["succursale_active_id"] = succursale.pk
 
     return succursale

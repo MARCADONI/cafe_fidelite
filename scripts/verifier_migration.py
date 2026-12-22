@@ -1,29 +1,24 @@
-
-import json
-
 from django.contrib.auth import get_user_model
 
-from cafe_fidelite.loyalty.models import (
-    Client,
-    Fidelite,
-    CartePrepayee,
-    Achat,
-    EmissionCarte,
-    Annulation,
-    MouvementFidelite,
-    JournalAudit,
-    RegleFidelite,
-    Succursale,
-    AffectationSuccursale,
-    FusionClient,
-)
+from cafe_fidelite.loyalty.models import Achat
+from cafe_fidelite.loyalty.models import AffectationSuccursale
+from cafe_fidelite.loyalty.models import Annulation
+from cafe_fidelite.loyalty.models import CartePrepayee
+from cafe_fidelite.loyalty.models import Client
+from cafe_fidelite.loyalty.models import EmissionCarte
+from cafe_fidelite.loyalty.models import Fidelite
+from cafe_fidelite.loyalty.models import FusionClient
+from cafe_fidelite.loyalty.models import JournalAudit
+from cafe_fidelite.loyalty.models import MouvementFidelite
+from cafe_fidelite.loyalty.models import RegleFidelite
+from cafe_fidelite.loyalty.models import Succursale
 
 
 def verifier_migration():
-    User = get_user_model()
+    user_model = get_user_model()
 
     modeles = [
-        User,
+        user_model,
         Client,
         Fidelite,
         CartePrepayee,
@@ -38,11 +33,8 @@ def verifier_migration():
         FusionClient,
     ]
 
-    rapport = {
-        "compteurs": {
-            modele.__name__: modele.objects.count()
-            for modele in modeles
-        },
+    {
+        "compteurs": {modele.__name__: modele.objects.count() for modele in modeles},
         "fidelite": list(
             Fidelite.objects.order_by("id").values(
                 "id",
@@ -51,7 +43,7 @@ def verifier_migration():
                 "progression",
                 "recompenses",
                 "dette_etampes",
-            )
+            ),
         ),
         "cartes": list(
             CartePrepayee.objects.order_by("id").values(
@@ -61,7 +53,7 @@ def verifier_migration():
                 "active",
                 "est_annulee",
                 "est_cloturee",
-            )
+            ),
         ),
         "achats": list(
             Achat.objects.order_by("id").values(
@@ -70,7 +62,7 @@ def verifier_migration():
                 "succursale__code",
                 "type_achat",
                 "carte_prepayee_id",
-            )
+            ),
         ),
         "emissions": list(
             EmissionCarte.objects.order_by("id").values(
@@ -78,7 +70,7 @@ def verifier_migration():
                 "carte_id",
                 "succursale__code",
                 "annulee",
-            )
+            ),
         ),
         "annulations": list(
             Annulation.objects.order_by("id").values(
@@ -86,7 +78,7 @@ def verifier_migration():
                 "achat_id",
                 "emission_carte_id",
                 "succursale__code",
-            )
+            ),
         ),
         "succursales": list(
             Succursale.objects.order_by("id").values(
@@ -94,19 +86,9 @@ def verifier_migration():
                 "code",
                 "nom",
                 "active",
-            )
+            ),
         ),
     }
-
-    print(
-        json.dumps(
-            rapport,
-            indent=2,
-            ensure_ascii=True,
-            sort_keys=True,
-            default=str,
-        )
-    )
 
 
 verifier_migration()

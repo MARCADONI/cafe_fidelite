@@ -1,7 +1,8 @@
-
-from .base import *
+from . import base
 from .base import env
+from .utils import copy_settings
 
+copy_settings(globals(), base)
 
 # GENERAL
 # ------------------------------------------------------------------------------
@@ -33,6 +34,12 @@ DATABASES["default"]["CONN_MAX_AGE"] = env.int(
 )
 
 DATABASES["default"]["CONN_HEALTH_CHECKS"] = True
+
+POSTGRES_SSLMODE = env(
+    "DJANGO_POSTGRES_SSLMODE",
+    default="require",
+)
+DATABASES["default"].setdefault("OPTIONS", {})["sslmode"] = POSTGRES_SSLMODE
 
 
 # CACHES
@@ -89,15 +96,14 @@ STORAGES = {
         "BACKEND": "django.core.files.storage.FileSystemStorage",
     },
     "staticfiles": {
-        "BACKEND": (
-            "whitenoise.storage.CompressedManifestStaticFilesStorage"
-        ),
+        "BACKEND": ("whitenoise.storage.CompressedManifestStaticFilesStorage"),
     },
 }
 
 
 # AUTHENTICATION
 # ------------------------------------------------------------------------------
+SESSION_ENGINE = "django.contrib.sessions.backends.db"
 
 ACCOUNT_ALLOW_REGISTRATION = env.bool(
     "DJANGO_ACCOUNT_ALLOW_REGISTRATION",
@@ -143,10 +149,7 @@ LOGGING = {
     "disable_existing_loggers": False,
     "formatters": {
         "standard": {
-            "format": (
-                "%(levelname)s %(asctime)s "
-                "%(name)s %(message)s"
-            ),
+            "format": ("%(levelname)s %(asctime)s %(name)s %(message)s"),
         },
     },
     "handlers": {

@@ -1,89 +1,97 @@
-from .models import Achat
-from .models import Client
-from .models import Fidelite
-from .models import CartePrepayee
 from django.core.exceptions import PermissionDenied
-
-from .services_succursales import est_proprietaire
-from .services_succursales import (
-    obtenir_succursale_active,
-    verifier_acces_succursale,
-     verifier_permission_annulation,
-)
-
 from django.db import transaction
 from django.db.models import F
 from django.utils import timezone
 
-from django.contrib.auth.models import Group
+from .models import NOMBRE_CAFES_CARTE_PREPAYEE
+from .models import Achat
+from .models import Annulation
+from .models import CartePrepayee
+from .models import Client
+from .models import EmissionCarte
+from .models import Fidelite
+from .models import FusionClient
+from .models import JournalAudit
+from .models import MouvementFidelite
+from .models import RegleFidelite
+from .services_promotions import obtenir_promotion_applicable
+from .services_succursales import est_proprietaire
+from .services_succursales import obtenir_succursale_active
+from .services_succursales import verifier_acces_succursale
+from .services_succursales import verifier_permission_annulation
 
-from cafe_fidelite.loyalty.models import Client
-
-
-from .models import Achat, Fidelite, RegleFidelite,Annulation,MouvementFidelite,CartePrepayee,EmissionCarte,FusionClient,JournalAudit
-
-
+NOMBRE_COMPTES_A_FUSIONNER = 2
 
 
 @transaction.atomic
 def enregistrer_achat_payant(
     client,
     employe=None,
-    succursale=None
-    ):
+    succursale=None,
+):
     """
     Enregistre un achat payant et memorise
     ses effets sur les compteurs de fidelite.
     """
 
-        # Determiner et verifier la succursale
+    # Determiner et verifier la succursale
 
     if succursale is None:
         succursale = obtenir_succursale_active(
-            employe
+            employe,
         )
     else:
         succursale = verifier_acces_succursale(
             employe,
-            succursale
+            succursale,
         )
     client = Client.objects.select_for_update().get(
-        pk=client.pk
+        pk=client.pk,
     )
 
     verifier_client_actif(client)
 
     if client.est_anonymise or client.est_fusionne:
+        msg = "Ce client ne peut plus effectuer d'achats."
         raise ValueError(
-            "Ce client ne peut plus effectuer d'achats."
+            msg,
         )
 
     if employe is not None and not employe.is_authenticated:
-        raise ValueError("Employe non authentifie.")
+        msg = "Employe non authentifie."
+        raise ValueError(msg)
 
-    regle = obtenir_regle_fidelite()
+    date_operation = timezone.now()
+
+    regle = obtenir_regle_fidelite(
+        date_operation,
+    )
     seuil = regle.seuil
 
     fidelite, _ = Fidelite.objects.get_or_create(
-        client=client
+        client=client,
     )
 
-    fidelite = (
-        Fidelite.objects
-        .select_for_update()
-        .get(pk=fidelite.pk)
+    fidelite = Fidelite.objects.select_for_update().get(pk=fidelite.pk)
+
+    promotion = obtenir_promotion_applicable(
+        succursale,
+        date_operation=date_operation,
     )
 
-    etampes_ajoutees = 0
-    dette_remboursee = 0
+    etampes_total = promotion.nombre_etampes if promotion is not None else 1
+    etampes_bonus = promotion.nombre_etampes - 1 if promotion is not None else 0
+
+    dette_remboursee = min(
+        fidelite.dette_etampes,
+        etampes_total,
+    )
+    fidelite.dette_etampes -= dette_remboursee
+
+    etampes_ajoutees = etampes_total - dette_remboursee
+    fidelite.progression += etampes_ajoutees
+
     recompenses_generees = 0
-
-    if fidelite.dette_etampes > 0:
-        fidelite.dette_etampes -= 1
-        dette_remboursee = 1
-    else:
-        fidelite.progression += 1
-        etampes_ajoutees = 1
 
     while fidelite.progression >= seuil:
         fidelite.progression -= seuil
@@ -95,30 +103,29 @@ def enregistrer_achat_payant(
         succursale=succursale,
         type_achat=Achat.TypeAchat.PAYANT,
         employe=employe,
+        promotion=promotion,
         seuil_fidelite_applique=seuil,
         etampes_ajoutees=etampes_ajoutees,
         dette_remboursee=dette_remboursee,
         recompenses_generees=recompenses_generees,
         effets_traces=True,
+        etampes_bonus=etampes_bonus,
+        etampes_total_attribuees=etampes_total,
     )
 
     if dette_remboursee:
         MouvementFidelite.objects.create(
             client=client,
             achat=achat,
-            type_mouvement=(
-                MouvementFidelite.TypeMouvement.ACHAT
-            ),
+            type_mouvement=(MouvementFidelite.TypeMouvement.ACHAT),
             variation_dette=-dette_remboursee,
-    )
+        )
 
     if etampes_ajoutees:
         MouvementFidelite.objects.create(
             client=client,
             achat=achat,
-            type_mouvement=(
-                MouvementFidelite.TypeMouvement.ACHAT
-            ),
+            type_mouvement=(MouvementFidelite.TypeMouvement.ACHAT),
             variation_etampes=etampes_ajoutees,
         )
 
@@ -126,33 +133,28 @@ def enregistrer_achat_payant(
         MouvementFidelite.objects.create(
             client=client,
             achat=achat,
-            type_mouvement=(
-                MouvementFidelite.TypeMouvement.CONVERSION
-            ),
-            variation_etampes=(
-                -recompenses_generees * seuil
-            ),
-        variation_recompenses=recompenses_generees,
-    )
+            type_mouvement=(MouvementFidelite.TypeMouvement.CONVERSION),
+            variation_etampes=(-recompenses_generees * seuil),
+            variation_recompenses=recompenses_generees,
+        )
 
     fidelite.save(
-    update_fields=[
-        "progression",
-        "recompenses",
-        "dette_etampes",
-    ]
+        update_fields=[
+            "progression",
+            "recompenses",
+            "dette_etampes",
+        ],
     )
 
     return achat
 
 
-
 @transaction.atomic
-def utiliser_recompense( 
+def utiliser_recompense(
     client,
     employe=None,
-    succursale=None
-    ):
+    succursale=None,
+):
     """
     Utilise une recompense pour offrir
     un cafe gratuit au client.
@@ -160,42 +162,41 @@ def utiliser_recompense(
     Conserve l'achat et le mouvement
     dans l'historique.
     """
-        # Determiner et verifier la succursale
+    # Determiner et verifier la succursale
 
     if succursale is None:
         succursale = obtenir_succursale_active(
-            employe
+            employe,
         )
     else:
         succursale = verifier_acces_succursale(
             employe,
-            succursale
+            succursale,
         )
     client = Client.objects.select_for_update().get(
-        pk=client.pk
+        pk=client.pk,
     )
 
     verifier_client_actif(client)
 
     if client.est_anonymise or client.est_fusionne:
+        msg = "Ce client ne peut plus effectuer d'operations."
         raise ValueError(
-            "Ce client ne peut plus effectuer d'operations."
+            msg,
         )
 
     if employe is not None and not employe.is_authenticated:
+        msg = "L'employe doit etre authentifie."
         raise ValueError(
-            "L'employe doit etre authentifie."
+            msg,
         )
 
-    fidelite = (
-        Fidelite.objects
-        .select_for_update()
-        .get(client=client)
-    )
+    fidelite = Fidelite.objects.select_for_update().get(client=client)
 
     if fidelite.recompenses < 1:
+        msg = "Le client ne possede aucune recompense."
         raise ValueError(
-            "Le client ne possede aucune recompense."
+            msg,
         )
 
     fidelite.recompenses -= 1
@@ -212,9 +213,7 @@ def utiliser_recompense(
     MouvementFidelite.objects.create(
         client=client,
         achat=achat,
-        type_mouvement=(
-            MouvementFidelite.TypeMouvement.UTILISATION
-        ),
+        type_mouvement=(MouvementFidelite.TypeMouvement.UTILISATION),
         variation_recompenses=-1,
         commentaire="Utilisation d'une recompense",
     )
@@ -222,42 +221,43 @@ def utiliser_recompense(
     return achat
 
 
-
 @transaction.atomic
-def emettre_carte_prepayee( 
+def emettre_carte_prepayee(
     client,
     employe=None,
-    succursale=None
-    ):
+    succursale=None,
+):
     """
     Emet une carte prepayee de 11 cafes
     et conserve la transaction de vente.
     """
-    
+
     if succursale is None:
         succursale = obtenir_succursale_active(
-            employe
+            employe,
         )
     else:
         succursale = verifier_acces_succursale(
             employe,
-            succursale
+            succursale,
         )
 
     client = Client.objects.select_for_update().get(
-    pk=client.pk
+        pk=client.pk,
     )
 
     verifier_client_actif(client)
 
     if client.est_anonymise or client.est_fusionne:
+        msg = "Ce client ne peut plus recevoir de carte."
         raise ValueError(
-            "Ce client ne peut plus recevoir de carte."
+            msg,
         )
 
     if employe is not None and not employe.is_authenticated:
+        msg = "Employe non authentifie."
         raise ValueError(
-            "Employe non authentifie."
+            msg,
         )
 
     carte = CartePrepayee.objects.create(
@@ -284,7 +284,7 @@ def emettre_carte_prepayee(
 def utiliser_carte_prepayee(
     carte,
     employe=None,
-    succursale=None
+    succursale=None,
 ):
     """
     Consomme un cafe sur une carte prepayee
@@ -295,48 +295,45 @@ def utiliser_carte_prepayee(
 
     if succursale is None:
         succursale = obtenir_succursale_active(
-            employe
+            employe,
         )
     else:
         succursale = verifier_acces_succursale(
             employe,
-            succursale
+            succursale,
         )
 
     # Verrouiller la carte
 
     carte = CartePrepayee.objects.select_for_update().get(
-        pk=carte.pk
+        pk=carte.pk,
     )
 
     verifier_client_actif(carte.client)
 
     # Decrementer le solde
 
-    lignes_modifiees = (
-        CartePrepayee.objects
-        .filter(
-            pk=carte.pk,
-            active=True,
-            est_annulee=False,
-            est_cloturee=False,
-            cafes_restants__gt=0,
-            client__est_anonymise=False,
-            client__est_fusionne=False,
-        )
-        .update(
-            cafes_restants=F("cafes_restants") - 1
-        )
+    lignes_modifiees = CartePrepayee.objects.filter(
+        pk=carte.pk,
+        active=True,
+        est_annulee=False,
+        est_cloturee=False,
+        cafes_restants__gt=0,
+        client__est_anonymise=False,
+        client__est_fusionne=False,
+    ).update(
+        cafes_restants=F("cafes_restants") - 1,
     )
 
     if lignes_modifiees != 1:
+        msg = "Carte inactive, invalide ou sans credit."
         raise ValueError(
-            "Carte inactive, invalide ou sans credit."
+            msg,
         )
 
     # Enregistrer la consommation
 
-    achat = Achat.objects.create(
+    return Achat.objects.create(
         client=carte.client,
         succursale=succursale,
         type_achat=Achat.TypeAchat.PREPAYE,
@@ -345,7 +342,6 @@ def utiliser_carte_prepayee(
         effets_traces=True,
     )
 
-    return achat
 
 def obtenir_regle_fidelite(date_operation=None):
     """
@@ -357,18 +353,19 @@ def obtenir_regle_fidelite(date_operation=None):
         date_operation = timezone.now()
 
     regle = (
-        RegleFidelite.objects
-        .filter(
-            date_entree_vigueur__lte=date_operation
+        RegleFidelite.objects.filter(
+            date_entree_vigueur__lte=date_operation,
         )
         .order_by("-date_entree_vigueur")
         .first()
     )
 
     if regle is None:
+        msg = (
+            "Aucune regle de fidelite applicable. Verifiez la migration des donnees v2."
+        )
         raise ValueError(
-            "Aucune regle de fidelite applicable. "
-            "Verifiez la migration des donnees v2."
+            msg,
         )
 
     return regle
@@ -390,34 +387,33 @@ def programmer_regle_fidelite(
     # 1. Verifier les permissions
 
     if not est_proprietaire(gerant):
-
+        msg = "Seul le proprietaire peut modifier les regles de fidelite."
         raise PermissionDenied(
-            "Seul le proprietaire peut modifier "
-            "les regles de fidelite."
+            msg,
         )
 
     # 2. Verifier le seuil
 
     if seuil < 1:
-
+        msg = "Le seuil doit etre superieur a zero."
         raise ValueError(
-            "Le seuil doit etre superieur a zero."
+            msg,
         )
 
     # 3. Verifier le fuseau horaire
 
     if timezone.is_naive(date_entree_vigueur):
-
+        msg = "La date doit inclure un fuseau horaire."
         raise ValueError(
-            "La date doit inclure un fuseau horaire."
+            msg,
         )
 
     # 4. Verifier la date d'entree en vigueur
 
     if date_entree_vigueur <= timezone.now():
-
+        msg = "La date d'entree en vigueur doit etre future."
         raise ValueError(
-            "La date d'entree en vigueur doit etre future."
+            msg,
         )
 
     # 5. Creer la nouvelle regle
@@ -454,59 +450,50 @@ def annuler_achat_payant(achat_id, gerant, motif):
     """
 
     if not motif or not motif.strip():
+        msg = "Le motif est obligatoire."
         raise ValueError(
-            "Le motif est obligatoire."
+            msg,
         )
 
-    achat = (
-        Achat.objects
-        .select_for_update()
-        .get(pk=achat_id)
-    )
+    achat = Achat.objects.select_for_update().get(pk=achat_id)
 
     verifier_permission_annulation(
-    gerant,
-    achat.succursale
+        gerant,
+        achat.succursale,
     )
 
     if achat.type_achat != Achat.TypeAchat.PAYANT:
+        msg = "Cet achat n'est pas un achat payant."
         raise ValueError(
-            "Cet achat n'est pas un achat payant."
+            msg,
         )
 
     if not achat.effets_traces:
+        msg = "Impossible d'annuler automatiquement cet achat historique v1."
         raise ValueError(
-            "Impossible d'annuler automatiquement "
-            "cet achat historique v1."
+            msg,
         )
 
     if Annulation.objects.filter(achat=achat).exists():
+        msg = "Cet achat a deja ete annule."
         raise ValueError(
-            "Cet achat a deja ete annule."
+            msg,
         )
 
-    fidelite = (
-        Fidelite.objects
-        .select_for_update()
-        .get(client=achat.client)
+    fidelite = Fidelite.objects.select_for_update().get(client=achat.client)
+
+    variation_etampes, variation_dette = appliquer_correction_achat_simple(
+        fidelite,
+        achat,
     )
 
-    variation_etampes, variation_dette = (
-        appliquer_correction_achat_simple(
-            fidelite,
-            achat,
-        )
-    )
-
-    
     fidelite.save(
         update_fields=[
             "progression",
             "recompenses",
             "dette_etampes",
-        ]
+        ],
     )
-
 
     annulation = Annulation.objects.create(
         achat=achat,
@@ -519,9 +506,7 @@ def annuler_achat_payant(achat_id, gerant, motif):
         client=achat.client,
         achat=achat,
         annulation=annulation,
-        type_mouvement=(
-            MouvementFidelite.TypeMouvement.ANNULATION
-        ),
+        type_mouvement=(MouvementFidelite.TypeMouvement.ANNULATION),
         variation_etampes=variation_etampes,
         variation_dette=variation_dette,
         commentaire="Correction d'un achat payant",
@@ -532,14 +517,10 @@ def annuler_achat_payant(achat_id, gerant, motif):
         succursale=annulation.succursale,
         action=JournalAudit.TypeAction.ANNULATION_ACHAT,
         objet_id=achat.pk,
-        description=(
-            f"Annulation de l'achat #{achat.pk}. "
-            f"Motif : {motif.strip()}"
-        ),
+        description=(f"Annulation de l'achat #{achat.pk}. Motif : {motif.strip()}"),
     )
 
     return annulation
-
 
 
 def retirer_etampes_avec_dette(fidelite, quantite):
@@ -551,15 +532,16 @@ def retirer_etampes_avec_dette(fidelite, quantite):
     """
 
     if quantite < 0:
+        msg = "La quantite doit etre positive."
         raise ValueError(
-            "La quantite doit etre positive."
+            msg,
         )
 
     etampes_disponibles = fidelite.progression
 
     etampes_retirees = min(
         etampes_disponibles,
-        quantite
+        quantite,
     )
 
     fidelite.progression -= etampes_retirees
@@ -568,10 +550,6 @@ def retirer_etampes_avec_dette(fidelite, quantite):
 
     if manque > 0:
         fidelite.dette_etampes += manque
-
-
-
-
 
 
 def appliquer_correction_achat_simple(fidelite, achat):
@@ -591,12 +569,12 @@ def appliquer_correction_achat_simple(fidelite, achat):
 
     # 1. Traiter les recompenses generees
     if achat.recompenses_generees > 0:
-
         seuil = achat.seuil_fidelite_applique
 
         if not seuil or seuil < 1:
+            msg = "Seuil de fidelite invalide."
             raise ValueError(
-                "Seuil de fidelite invalide."
+                msg,
             )
 
         disponibles = min(
@@ -619,13 +597,11 @@ def appliquer_correction_achat_simple(fidelite, achat):
 
     # 2. Annuler un remboursement de dette
     if achat.dette_remboursee > 0:
-
         fidelite.dette_etampes += achat.dette_remboursee
         variation_dette += achat.dette_remboursee
 
     # 3. Retirer l'etampage de l'achat annule
     if achat.etampes_ajoutees > 0:
-
         disponibles = min(
             fidelite.progression,
             achat.etampes_ajoutees,
@@ -643,7 +619,6 @@ def appliquer_correction_achat_simple(fidelite, achat):
     return variation_etampes, variation_dette
 
 
-
 @transaction.atomic
 def annuler_utilisation_recompense(
     achat_id,
@@ -656,45 +631,37 @@ def annuler_utilisation_recompense(
     """
 
     if not motif or not motif.strip():
+        msg = "Le motif d'annulation est obligatoire."
         raise ValueError(
-            "Le motif d'annulation est obligatoire."
+            msg,
         )
 
-    achat = (
-        Achat.objects
-        .select_for_update()
-        .get(pk=achat_id)
-    )
+    achat = Achat.objects.select_for_update().get(pk=achat_id)
 
     verifier_permission_annulation(
-    gerant,
-    achat.succursale
+        gerant,
+        achat.succursale,
     )
 
-    if (
-        achat.type_achat
-        != Achat.TypeAchat.GRATUIT_FIDELITE
-    ):
+    if achat.type_achat != Achat.TypeAchat.GRATUIT_FIDELITE:
+        msg = "Cet achat n'est pas un cafe gratuit."
         raise ValueError(
-            "Cet achat n'est pas un cafe gratuit."
+            msg,
         )
 
     if not achat.effets_traces:
+        msg = "Cette transaction historique necessite une verification specifique."
         raise ValueError(
-            "Cette transaction historique necessite "
-            "une verification specifique."
+            msg,
         )
 
     if Annulation.objects.filter(achat=achat).exists():
+        msg = "Cette transaction a deja ete annulee."
         raise ValueError(
-            "Cette transaction a deja ete annulee."
+            msg,
         )
 
-    fidelite = (
-        Fidelite.objects
-        .select_for_update()
-        .get(client=achat.client)
-    )
+    fidelite = Fidelite.objects.select_for_update().get(client=achat.client)
 
     fidelite.recompenses += 1
     fidelite.save(update_fields=["recompenses"])
@@ -706,15 +673,11 @@ def annuler_utilisation_recompense(
         motif=motif.strip(),
     )
 
-    
-    
     MouvementFidelite.objects.create(
         client=achat.client,
         achat=achat,
         annulation=annulation,
-        type_mouvement=(
-            MouvementFidelite.TypeMouvement.ANNULATION
-        ),
+        type_mouvement=(MouvementFidelite.TypeMouvement.ANNULATION),
         variation_recompenses=1,
         commentaire="Annulation d'un cafe gratuit",
     )
@@ -724,14 +687,10 @@ def annuler_utilisation_recompense(
         succursale=annulation.succursale,
         action=JournalAudit.TypeAction.ANNULATION_RECOMPENSE,
         objet_id=achat.pk,
-        description=(
-            f"Annulation de la recompense "
-            f"utilisee dans l'achat #{achat.pk}."
-        ),
+        description=(f"Annulation de la recompense utilisee dans l'achat #{achat.pk}."),
     )
 
     return annulation
-
 
 
 @transaction.atomic
@@ -746,46 +705,41 @@ def annuler_utilisation_carte(
     """
 
     if not motif or not motif.strip():
+        msg = "Le motif est obligatoire."
         raise ValueError(
-            "Le motif est obligatoire."
+            msg,
         )
 
-    achat = (
-        Achat.objects
-        .select_for_update()
-        .get(pk=achat_id)
-    )
+    achat = Achat.objects.select_for_update().get(pk=achat_id)
     verifier_permission_annulation(
-    gerant,
-    achat.succursale
+        gerant,
+        achat.succursale,
     )
 
     if achat.type_achat != Achat.TypeAchat.PREPAYE:
+        msg = "Cet achat n'est pas un cafe prepaye."
         raise ValueError(
-            "Cet achat n'est pas un cafe prepaye."
+            msg,
         )
 
     if not achat.effets_traces:
+        msg = "Cette transaction historique necessite une verification specifique."
         raise ValueError(
-            "Cette transaction historique necessite "
-            "une verification specifique."
+            msg,
         )
 
     if Annulation.objects.filter(achat=achat).exists():
+        msg = "Cette consommation a deja ete annulee."
         raise ValueError(
-            "Cette consommation a deja ete annulee."
+            msg,
         )
 
-    carte = (
-        CartePrepayee.objects
-        .select_for_update()
-        .get(pk=achat.carte_prepayee_id)
-    )
+    carte = CartePrepayee.objects.select_for_update().get(pk=achat.carte_prepayee_id)
 
     if carte.est_annulee or carte.est_cloturee:
+        msg = "Impossible de restituer le credit sur une carte annulee ou cloturee."
         raise ValueError(
-            "Impossible de restituer le credit "
-            "sur une carte annulee ou cloturee."
+            msg,
         )
 
     carte.cafes_restants = F("cafes_restants") + 1
@@ -795,12 +749,10 @@ def annuler_utilisation_carte(
         update_fields=[
             "cafes_restants",
             "active",
-        ]
+        ],
     )
 
-   
-
-        # Enregistrer l'annulation
+    # Enregistrer l'annulation
     annulation = Annulation.objects.create(
         achat=achat,
         succursale=achat.succursale,
@@ -821,8 +773,6 @@ def annuler_utilisation_carte(
         ),
     )
 
-
-
     return annulation
 
 
@@ -838,35 +788,30 @@ def annuler_vente_carte(
     """
 
     if not motif or not motif.strip():
+        msg = "Le motif est obligatoire."
         raise ValueError(
-            "Le motif est obligatoire."
+            msg,
         )
 
-    emission = (
-        EmissionCarte.objects
-        .select_for_update()
-        .get(pk=emission_id)
-    )
+    emission = EmissionCarte.objects.select_for_update().get(pk=emission_id)
 
     verifier_permission_annulation(
-    gerant,
-    emission.succursale
+        gerant,
+        emission.succursale,
     )
 
     if emission.annulee:
+        msg = "Cette vente est deja annulee."
         raise ValueError(
-            "Cette vente est deja annulee."
+            msg,
         )
 
-    carte = (
-        CartePrepayee.objects
-        .select_for_update()
-        .get(pk=emission.carte_id)
-    )
+    carte = CartePrepayee.objects.select_for_update().get(pk=emission.carte_id)
 
     if carte.est_annulee or carte.est_cloturee:
+        msg = "Cette carte n'est plus annulable."
         raise ValueError(
-            "Cette carte n'est plus annulable."
+            msg,
         )
 
     # Toute consommation historique ou actuelle
@@ -875,22 +820,23 @@ def annuler_vente_carte(
         carte_prepayee=carte,
         type_achat=Achat.TypeAchat.PREPAYE,
     ).exists():
+        msg = "Cette carte possede un historique de consommation."
         raise ValueError(
-            "Cette carte possede un historique "
-            "de consommation."
+            msg,
         )
 
-    if carte.cafes_restants != 11:
+    if carte.cafes_restants != NOMBRE_CAFES_CARTE_PREPAYEE:
+        msg = "Le solde de la carte est different du solde initial."
         raise ValueError(
-            "Le solde de la carte est different "
-            "du solde initial."
+            msg,
         )
 
     if Annulation.objects.filter(
-        emission_carte=emission
+        emission_carte=emission,
     ).exists():
+        msg = "Cette vente a deja ete annulee."
         raise ValueError(
-            "Cette vente a deja ete annulee."
+            msg,
         )
 
     carte.est_annulee = True
@@ -900,7 +846,7 @@ def annuler_vente_carte(
         update_fields=[
             "est_annulee",
             "active",
-        ]
+        ],
     )
 
     emission.annulee = True
@@ -913,7 +859,7 @@ def annuler_vente_carte(
         motif=motif.strip(),
     )
 
-        # Enregistrer une seule trace de l'annulation
+    # Enregistrer une seule trace de l'annulation
     JournalAudit.objects.create(
         utilisateur=gerant,
         succursale=annulation.succursale,
@@ -929,10 +875,6 @@ def annuler_vente_carte(
     return annulation
 
 
-
-
-
-
 def verifier_client_actif(client):
     """
     Verifie qu'un compte client peut encore
@@ -940,14 +882,15 @@ def verifier_client_actif(client):
     """
 
     if client.est_fusionne:
+        msg = "Ce compte a ete fusionne. Utilisez le compte principal."
         raise ValueError(
-            "Ce compte a ete fusionne. "
-            "Utilisez le compte principal."
+            msg,
         )
 
     if client.est_anonymise:
+        msg = "Ce compte a ete anonymise."
         raise ValueError(
-            "Ce compte a ete anonymise."
+            msg,
         )
 
     return True
@@ -973,17 +916,16 @@ def fusionner_clients(
 
     # 1. Verifier les permissions du proprietaire
     if not est_proprietaire(gerant):
-
+        msg = "Seul le proprietaire peut fusionner des comptes clients."
         raise PermissionDenied(
-            "Seul le proprietaire peut fusionner "
-            "des comptes clients."
+            msg,
         )
-
 
     # 2. Empecher la fusion avec soi-meme
     if client_principal_id == client_secondaire_id:
+        msg = "Impossible de fusionner un client avec lui-meme."
         raise ValueError(
-            "Impossible de fusionner un client avec lui-meme."
+            msg,
         )
 
     # 3. Recuperer et verrouiller les clients
@@ -996,15 +938,16 @@ def fusionner_clients(
                 pk__in=[
                     client_principal_id,
                     client_secondaire_id,
-                ]
+                ],
             )
             .order_by("pk")
         )
     }
 
-    if len(clients) != 2:
+    if len(clients) != NOMBRE_COMPTES_A_FUSIONNER:
+        msg = "Un des comptes clients est introuvable."
         raise ValueError(
-            "Un des comptes clients est introuvable."
+            msg,
         )
 
     principal = clients[client_principal_id]
@@ -1012,13 +955,15 @@ def fusionner_clients(
 
     # 4. Verifier l'etat des comptes
     if principal.est_fusionne or secondaire.est_fusionne:
+        msg = "Un des comptes est deja fusionne."
         raise ValueError(
-            "Un des comptes est deja fusionne."
+            msg,
         )
 
     if principal.est_anonymise or secondaire.est_anonymise:
+        msg = "Impossible de fusionner un compte anonymise."
         raise ValueError(
-            "Impossible de fusionner un compte anonymise."
+            msg,
         )
 
     # 5. Recuperer et verrouiller les soldes
@@ -1030,53 +975,41 @@ def fusionner_clients(
                 client_id__in=[
                     principal.pk,
                     secondaire.pk,
-                ]
+                ],
             )
             .order_by("client_id")
         )
     }
 
-    if len(fidelites) != 2:
+    if len(fidelites) != NOMBRE_COMPTES_A_FUSIONNER:
+        msg = "Un des comptes ne possede pas de solde de fidelite."
         raise ValueError(
-            "Un des comptes ne possede pas "
-            "de solde de fidelite."
+            msg,
         )
 
     fidelite_principale = fidelites[principal.pk]
     fidelite_secondaire = fidelites[secondaire.pk]
 
     # 6. Memoriser les soldes avant la fusion
-    etampes_transferees = (
-        fidelite_secondaire.progression
-    )
+    etampes_transferees = fidelite_secondaire.progression
 
-    recompenses_transferees = (
-        fidelite_secondaire.recompenses
-    )
+    recompenses_transferees = fidelite_secondaire.recompenses
 
-    dette_transferee = (
-        fidelite_secondaire.dette_etampes
-    )
+    dette_transferee = fidelite_secondaire.dette_etampes
 
     # 7. Regrouper les soldes de fidelite
-    fidelite_principale.progression += (
-        etampes_transferees
-    )
+    fidelite_principale.progression += etampes_transferees
 
-    fidelite_principale.recompenses += (
-        recompenses_transferees
-    )
+    fidelite_principale.recompenses += recompenses_transferees
 
-    fidelite_principale.dette_etampes += (
-        dette_transferee
-    )
+    fidelite_principale.dette_etampes += dette_transferee
 
     fidelite_principale.save(
         update_fields=[
             "progression",
             "recompenses",
             "dette_etampes",
-        ]
+        ],
     )
 
     # 8. Remettre le solde secondaire a zero
@@ -1089,14 +1022,14 @@ def fusionner_clients(
             "progression",
             "recompenses",
             "dette_etampes",
-        ]
+        ],
     )
 
     # 9. Transferer les cartes prepayees
     CartePrepayee.objects.filter(
-        client=secondaire
+        client=secondaire,
     ).update(
-        client=principal
+        client=principal,
     )
 
     # 10. Marquer le compte secondaire
@@ -1108,7 +1041,7 @@ def fusionner_clients(
         update_fields=[
             "est_fusionne",
             "fusionne_vers",
-        ]
+        ],
     )
 
     # 11. Enregistrer la fusion UNE SEULE FOIS
@@ -1122,31 +1055,23 @@ def fusionner_clients(
     # du compte secondaire
     MouvementFidelite.objects.create(
         client=secondaire,
-        type_mouvement=(
-            MouvementFidelite.TypeMouvement.FUSION
-        ),
+        type_mouvement=(MouvementFidelite.TypeMouvement.FUSION),
         variation_etampes=-etampes_transferees,
         variation_recompenses=-recompenses_transferees,
         variation_dette=-dette_transferee,
-        commentaire=(
-            f"Fusion #{fusion.pk} : transfert "
-            f"vers le client #{principal.pk}"
-        ),
+        commentaire=(f"Fusion #{fusion.pk} : transfert vers le client #{principal.pk}"),
     )
 
     # 13. Enregistrer le mouvement entrant
     # sur le compte principal
     MouvementFidelite.objects.create(
         client=principal,
-        type_mouvement=(
-            MouvementFidelite.TypeMouvement.FUSION
-        ),
+        type_mouvement=(MouvementFidelite.TypeMouvement.FUSION),
         variation_etampes=etampes_transferees,
         variation_recompenses=recompenses_transferees,
         variation_dette=dette_transferee,
         commentaire=(
-            f"Fusion #{fusion.pk} : transfert "
-            f"depuis le client #{secondaire.pk}"
+            f"Fusion #{fusion.pk} : transfert depuis le client #{secondaire.pk}"
         ),
     )
 
@@ -1156,14 +1081,12 @@ def fusionner_clients(
         action=JournalAudit.TypeAction.FUSION,
         objet_id=fusion.pk,
         description=(
-            f"Fusion du client #{secondaire.pk} "
-            f"vers le client #{principal.pk}"
+            f"Fusion du client #{secondaire.pk} vers le client #{principal.pk}"
         ),
     )
 
     # 14. Retourner l'enregistrement de fusion
     return fusion
-
 
 
 @transaction.atomic
@@ -1175,27 +1098,28 @@ def anonymiser_client(client_id, gerant):
 
     # 1. Verifier les permissions
     if not est_proprietaire(gerant):
-
+        msg = "Seul le proprietaire peut anonymiser un compte client."
         raise PermissionDenied(
-            "Seul le proprietaire peut anonymiser "
-            "un compte client."
+            msg,
         )
 
     # 2. Recuperer et verrouiller le client
     client = Client.objects.select_for_update().get(
-        pk=client_id
+        pk=client_id,
     )
 
     # 3. Refuser une anonymisation repetee
     if client.est_anonymise:
+        msg = "Ce client est deja anonymise."
         raise ValueError(
-            "Ce client est deja anonymise."
+            msg,
         )
 
     # 4. Refuser un compte deja fusionne
     if client.est_fusionne:
+        msg = "Impossible d'anonymiser un compte fusionne."
         raise ValueError(
-            "Impossible d'anonymiser un compte fusionne."
+            msg,
         )
 
     # 5. Effacer les informations personnelles
@@ -1215,17 +1139,14 @@ def anonymiser_client(client_id, gerant):
             "courriel",
             "est_anonymise",
             "date_anonymisation",
-        ]
+        ],
     )
-
 
     JournalAudit.objects.create(
         utilisateur=gerant,
         succursale=None,
         action=JournalAudit.TypeAction.ANONYMISATION,
         objet_id=client.pk,
-        description=(
-            f"Anonymisation du client #{client.pk}"
-        ),
+        description=(f"Anonymisation du client #{client.pk}"),
     )
     return client

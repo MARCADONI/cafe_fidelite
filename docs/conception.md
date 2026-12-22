@@ -408,7 +408,7 @@ La procédure complète d'installation, de configuration, de mise à jour et de 
 
 Les résultats des vérifications et les preuves des exigences A1 à A9 sont centralisés dans ce guide.
 
-# Conception — Préparation de la version 5
+# Conception — Version 5 : promotions et montée en charge
 
 ## 1. Promotion
 
@@ -416,45 +416,54 @@ Une promotion est une règle commerciale qui augmente uniquement le nombre d'ét
 
 Les promotions appartiennent à une succursale ou à l'ensemble du réseau. Une promotion peut être définie sur une période ou être récurrente pour un jour de la semaine.
 
-## 2. Modèle prévu
+## 2. Modèle implémenté
 
-Le modèle de données futur devra conserver séparément :
+`Promotion` conserve :
 
 - l'identité et la portée de la promotion;
 - les dates ou la récurrence;
-- le multiplicateur ou le nombre d'étampes;
-- l'état actif ou terminé;
-- les utilisateurs ayant créé ou terminé la promotion;
-- les effets historiques de chaque achat.
+- le nombre total d'étampes attribuées;
+- l'état de terminaison et sa date;
+- l'utilisateur créateur.
 
-`Achat` devra conserver une référence optionnelle vers la promotion retenue, ainsi que le multiplicateur appliqué et les étampes bonus attribuées. Ces informations doivent rester inchangées lors d'une modification ou d'une terminaison ultérieure.
+`Achat` conserve la promotion retenue, le seuil historique, les étampes ajoutées, la dette remboursée, les récompenses générées, le nombre total d'étampes promotionnelles et les bonus effectivement attribués. La modification ou la terminaison d'une promotion ne réécrit pas ces effets historiques.
 
 ## 3. Règle de calcul
 
-Le calcul restera dans la couche services, principalement à partir de `enregistrer_achat_payant`.
+La sélection et l'application sont dans les services, principalement `obtenir_promotion_applicable` et `enregistrer_achat_payant`.
 
 Lors d'un achat payant :
 
-1. Déterminer la dette d'étampes et le seuil de fidélité applicables.
-2. Sélectionner une seule promotion applicable à la succursale et à la date.
-3. Ajouter les étampes normales ou promotionnelles selon la règle validée.
-4. Convertir les étampes en récompenses avec le seuil historique applicable.
-5. Conserver l'achat, les mouvements de fidélité et la référence promotionnelle dans une même transaction atomique.
+1. Verrouiller le solde de fidélité et déterminer le seuil historique applicable.
+2. Sélectionner une promotion correspondant à la succursale, au jour et à la période.
+3. Rembourser la dette d'étampes en priorité avec les étampes de l'achat.
+4. Ajouter les étampes restantes au solde et générer les récompenses selon le seuil.
+5. Enregistrer l'achat et ses mouvements dans la transaction atomique.
 
-Les promotions ne s'empilent pas. Celle offrant le plus d'étampes est prioritaire; la promotion locale l'emporte en cas d'égalité avec une promotion globale.
+Les promotions ne s'empilent pas. Celle offrant le plus d'étampes est prioritaire; en cas d'égalité, la promotion locale l'emporte, puis l'identifiant assure un ordre déterministe. Les dates sont évaluées en `America/Toronto`; les bornes de période sont inclusives. Une création rétroactive est refusée. Une promotion déjà commencée peut être modifiée pour les achats futurs, mais sa date de début reste inchangée.
 
 ## 4. Annulations et dettes
 
-L'annulation d'un achat promotionnel doit inverser les effets historiques de cet achat.
+L'annulation d'un achat promotionnel utilise exclusivement les effets enregistrés sur `Achat`, sans recalculer la promotion actuellement définie. Elle retire les étampes ajoutées encore disponibles, recrée une dette pour la portion impossible à retirer, rétablit la dette remboursée par l'achat et traite les récompenses selon leur état.
 
-Si une récompense générée est encore disponible, elle pourra être retirée selon le mécanisme actuel.
-
-Si une récompense générée a déjà été utilisée, l'annulation devra conserver cette consommation et appliquer la dette d'étampes existante.
-
-La carte prépayée et la récompense utilisée ne donnent pas d'étampes promotionnelles.
+Une récompense générée encore disponible est reconvertie selon le seuil mémorisé. Une récompense déjà consommée demeure dans l'historique; la dette d'étampes compense les effets qui ne peuvent plus être retirés. Les achats prépayés et les cafés gratuits n'obtiennent pas de bonus promotionnels.
 
 ## 5. Rapports
 
-Les rapports comptabiliseront uniquement les étampes bonus nettes attribuées par des achats non annulés.
+Les rapports comptabilisent les étampes bonus enregistrées pour les achats promotionnels non annulés. Les bonus employés au remboursement d'une dette sont inclus, car le rapport utilise la valeur de `Achat.etampes_bonus` plutôt que les étampes nettes ajoutées à la progression.
 
-Une estimation pourra indiquer combien de cafés gratuits ces étampes auraient pu produire selon les seuils historiques. Cette estimation ne permettra pas d'affirmer qu'une promotion a précisément financé une récompense particulière.
+L'équivalent en cafés gratuits est une estimation calculée comme la somme, pour chaque achat non annulé, de `etampes_bonus / seuil_fidelite_applique`. Les fractions sont additionnées sans arrondi intermédiaire. Les transactions sans seuil historique ne contribuent pas à l'estimation; aucun seuil actuel n'est substitué. Cette estimation ne permet pas d'affirmer qu'une promotion a financé exactement une récompense consommée.
+
+## 6. Interface et permissions
+
+Les services contrôlent les permissions de création, de modification et de terminaison. Un gérant est limité à ses succursales autorisées et ne peut pas gérer une promotion globale. Le propriétaire peut gérer des promotions locales ou globales. Les baristas peuvent consulter les promotions applicables à leur succursale, sans les modifier ni forcer une promotion lors d'un achat.
+
+Le rapport promotionnel réutilise l'architecture et les filtres des rapports existants. Un propriétaire peut choisir une succursale ou le réseau; un gérant ne peut consulter que sa succursale. Les statistiques restent disponibles pour les promotions terminées et expirées.
+
+## 7. Préparation technique
+
+La configuration `compose.v5.yaml` exécute Django et Nginx sans service PostgreSQL local. Les deux instances prévues utilisent la même image et une `DATABASE_URL` externe vers RDS; les sessions utilisent la base partagée. Les fichiers statiques sont collectés dans l'image.
+
+Les migrations ne sont pas exécutées au démarrage des conteneurs applicatifs V5. `infra/migrate-v5.sh` sert à les exécuter explicitement une seule fois après la sauvegarde et avant la mise à jour des instances. Le healthcheck `/health/` teste réellement la base et ne renvoie pas les détails d'une erreur de connexion.
+
+Cette configuration est préparée et validée localement avec PostgreSQL et Docker; elle n'a pas été déployée sur AWS. Les ADR d'infrastructure 0030 à 0037 restent proposés tant que l'équipe n'a pas confirmé leurs décisions.

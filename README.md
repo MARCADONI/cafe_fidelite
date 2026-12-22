@@ -1,4 +1,43 @@
-☕ Café Fidélité — Version 3
+# Café Fidélité — Version 5
+
+## État actuel
+
+La V5 ajoute les promotions, leur gestion par rôle et succursale, les rapports promotionnels basés sur les effets historiques des achats, ainsi qu'une configuration PostgreSQL/Docker préparée pour deux instances applicatives.
+
+La préparation technique est présente dans le dépôt, mais aucun déploiement AWS V5 ni aucune ressource AWS n'ont été créés dans cette intervention. Les sections V3 et V4 plus bas décrivent l'historique et ne constituent pas les procédures de déploiement V5.
+
+## Développement et validation
+
+```bash
+uv sync --locked
+uv run python manage.py migrate --settings=config.settings.local
+uv run python manage.py runserver --settings=config.settings.local
+```
+
+La configuration locale utilise SQLite. Pour les contrôles :
+
+```bash
+uv run pytest
+uv run python manage.py check --settings=config.settings.test
+uv run python manage.py makemigrations --check --dry-run --settings=config.settings.test
+uv run ruff check .
+uv run pre-commit run --all-files
+```
+
+Les tests PostgreSQL doivent utiliser une base dédiée non-production :
+
+```bash
+TEST_DATABASE_URL=postgresql://USER:PASSWORD@HOST:PORT/TEST_DATABASE \
+  uv run pytest --ds=config.settings.postgres_test
+```
+
+La configuration V5 est distincte de la composition locale et de la composition V4. Elle attend une `DATABASE_URL` PostgreSQL externe, ne lance pas PostgreSQL sur l'instance applicative et ne migre pas automatiquement au démarrage. Après une sauvegarde et avec une configuration d'environnement validée, `bash infra/migrate-v5.sh` exécute les migrations une seule fois.
+
+Consulter [la conception](docs/conception.md), [le guide de déploiement](docs/deploiement.md) et les [ADR](docs/adr/) pour les détails V5. Ne pas utiliser les instructions Docker historiques V3/V4 pour un déploiement V5.
+
+---
+
+## Historique — Version 3
 Présentation
 Café Fidélité est une application web de gestion des programmes de fidélité destinée à un réseau de cafés.
 
@@ -115,15 +154,15 @@ CAFE02	Café secondaire
 
 Comptes de démonstration
 Rôle	Identifiant	Mot de passe	Succursale
-Barista	barista_demo	BaristaDemo2026!	CAFE01 et CAFE02
-Gérant 1	gerant_demo	GerantDemo2026!	CAFE01
-Gérant 2	gerant2_demo	Gerant2Demo2026!	CAFE02
-Propriétaire	proprietaire_demo	ProprietaireDemo2026!	Ensemble du réseau
+Barista	barista_demo	Compte local uniquement	CAFE01 et CAFE02
+Gérant 1	gerant_demo	Compte local uniquement	CAFE01
+Gérant 2	gerant2_demo	Compte local uniquement	CAFE02
+Propriétaire	proprietaire_demo	Compte local uniquement	Ensemble du réseau
 
 
 Ces comptes sont exclusivement destinés à la démonstration de l'application.
 
-Les identifiants et mots de passe définitifs doivent correspondre à ceux définis dans la commande seed_demo_v3.
+Les comptes sont destinés uniquement aux environnements de démonstration locaux. Ne pas utiliser les valeurs de démonstration comme secrets de production; changer les mots de passe avant toute exposition réseau.
 Clients de démonstration
 Client	Téléphone	Scénario
 Alice Demo V3	4185550101	Accumulation d'étampes dans les deux cafés et utilisation d'une récompense au café secondaire
@@ -178,7 +217,7 @@ Les tests couvrent notamment :
 - Les permissions.
 - Les transactions multisites.
 - Les restrictions d'accès entre succursales.
-La suite de 94 tests a réussi sous SQLite le 18 novembre 2026 (7,968 secondes). La réussite sous PostgreSQL reste à confirmer.
+Les résultats historiques V3 ci-dessous ne décrivent pas la suite actuelle. Les résultats V5 réellement vérifiés sont consignés dans `AI-USAGE.md`.
 Consultation des soldes
 Pour consulter les soldes des clients :
 docker compose exec app python manage.py balances

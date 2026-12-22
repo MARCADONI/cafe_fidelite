@@ -1,14 +1,17 @@
 from django.conf import settings
 from django.conf.urls.static import static
 from django.contrib import admin
+from django.db import DatabaseError
+from django.db import connection
+from django.db import transaction
+from django.http import JsonResponse
 from django.urls import include
 from django.urls import path
 from django.views import defaults as default_views
 from django.views.generic import TemplateView
 
-from django.db import connection, DatabaseError
-from django.http import JsonResponse
 
+@transaction.non_atomic_requests
 def healthcheck(request):
     """
     Verifie que Django et PostgreSQL sont operationnels.
@@ -28,6 +31,8 @@ def healthcheck(request):
         {"status": "healthy"},
         status=200,
     )
+
+
 urlpatterns = [
     path("health/", healthcheck, name="healthcheck"),
     path("", TemplateView.as_view(template_name="pages/home.html"), name="home"),

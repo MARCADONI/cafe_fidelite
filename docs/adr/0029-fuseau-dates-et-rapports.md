@@ -23,3 +23,8 @@ Pour estimer un équivalent en cafés gratuits, le rapport utilise les seuils hi
 - Les achats doivent utiliser une date de transaction aware dans Django.
 - Les opérations autour des frontières horaires doivent être testées.
 - Les récompenses mélangées à des étampes normales ne doivent pas être réparties arbitrairement entre promotions.
+
+## Décisions complémentaires
+
+- Les étampes bonus nettes sont les étampes bonus attribuées par les achats non annulés, moins les inversions historiques réellement enregistrées.
+- L'estimation en cafés gratuits est calculée comme la somme des étampes bonus nettes divisée par les seuils historiques respectifs.

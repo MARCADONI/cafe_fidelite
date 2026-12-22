@@ -2,8 +2,10 @@
 
 set -eu
 
-echo "Application des migrations..."
-python manage.py migrate --noinput
+if [ "${DJANGO_RUN_MIGRATIONS:-1}" = "1" ]; then
+    echo "Application des migrations..."
+    python manage.py migrate --noinput
+fi
 
 echo "Demarrage de Gunicorn..."
 
